@@ -1,0 +1,328 @@
+<div align="center">
+
+# Sift
+
+**The posting, not the repost.**
+
+A self-hosted job index that crawls company ATS boards and public feeds, keeps
+every source, folds proven duplicates, and shows the rule behind every score.
+
+[![Node](https://img.shields.io/badge/node-22.18%2B-52705a?style=flat-square)](https://nodejs.org)
+[![Dependencies](https://img.shields.io/badge/runtime%20deps-0-52705a?style=flat-square)](#quick-start)
+[![Database](https://img.shields.io/badge/db-sqlite%20%28built%20in%29-52705a?style=flat-square)](#configuration)
+[![License](https://img.shields.io/badge/license-MIT-52705a?style=flat-square)](#license)
+[![GitHub](https://img.shields.io/badge/github-SaddexRnx%2Fsift-181717?style=flat-square&logo=github)](https://github.com/SaddexRnx/sift)
+
+[Quick start](#quick-start) · [Features](#features) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
+
+</div>
+
+---
+
+## Why this exists
+
+Job boards are a lossy middleman: they repost the same role from six places,
+drop the salary, and hide the company. Every posting in Sift comes from the
+place it was actually published: a Greenhouse board, a Lever account, an Ashby
+posting API, a company's own RSS feed. The index keeps every source it found,
+so you can always click through to the original.
+
+Three rules shape the whole thing:
+
+1. **Rules first, models second.** Location, language, seniority, years and visa
+   gates run in plain code. Only postings that survive a gate are worth spending
+   a token on. Scanning costs nothing; scoring and drafting are opt-in.
+2. **Nothing is invented.** A tailored letter is written from your CV text and
+   the posting, never from a model's imagination. Scores show the rule behind
+   every number.
+3. **Every source is monitored.** A scraper that silently returns zero looks
+   exactly like a scraper that works. Sources has a health table with last
+   success, yield, latency and failure class for all 28 adapters.
+
+---
+
+## Features
+
+**The index**
+
+- 28 adapters on by default, 3 more with a free key: Greenhouse, Ashby, Lever,
+  Workable, SmartRecruiters, Recruitee, Teamtailor, BambooHR, Breezy, Personio,
+  Workday, plus 13 public feeds and JobTech open data
+- Add any company by name or careers URL; board search asks the ATS which token
+  answers, and shows the live posting count before anything is written
+- Thin rows are enriched: the posting page is fetched once and read for its
+  text, JSON-LD, salary and real posting date
+- Cross-board dedupe you can audit: fold only when bodies are near-identical
+  (simhash distance ≤ 10) and titles share their words; every source preserved
+- Liveness per posting: expiry phrases in English, German and French, redirects,
+  dropped posting ids; a dead link is marked gone, not left to rot
+
+**The score**
+
+- 5 weighted dimensions (role 35, skills 30, location 20, comp 10, freshness 5)
+- 5 gates that veto first; any failed gate caps the score at 35
+- Scoring reads your CV, not a guess about it: title vocabulary, skill aliases
+  with the CV line that proves them, dated experience, published pay
+- The receipt on every job page: the rule that fired, the CV line behind a
+  skill, and the gap you should not claim
+
+**The application workspace**
+
+- One click prepares the packet: a tailored CV, a cover letter and the
+  application email, all written from the same CV facts, each versioned so what
+  you sent stays comparable with what you first wrote
+- Real PDFs written by the app itself, no headless browser, four themes
+- An ATS read-back that parses the exported PDF and reports what a parser would
+  see: text layer, contact block, headings, dated history, page count,
+  which of the posting's named skills made it in
+- Interview kit: questions the posting implies, STAR prompts built from your own
+  CV lines, and the gaps to prepare one honest sentence for
+- Recruiter note inside the 300-character limit, contacts only ever copied from
+  the posting text, never invented
+- Offer panel: market band from the index, an ask, a walk-away number, and the
+  clauses worth negotiating
+- Follow-up cadence: day 7, day 14, day 30, thank-you two days after an
+  interview; silence is tracked, not guessed
+
+**Scout**
+
+- Keeps searching for you: after every sweep the index is re-ranked against
+  your CV, and the Scout page surfaces the strongest matches it finds
+- With "keep searching" on, it re-checks every 30 seconds, counts what arrived
+  since you last looked, and only moves the "seen" line when you tell it to
+- Adjustable score floor from 0 to 95
+
+**The desk**
+
+- Append-only pipeline: `new → saved → applied → interview → offer`, a kanban
+  over the state log, plus reply rate per source in Insights, the only metric
+  that says whether a board is worth your time
+- Import your own postings: CSV, JSON, JSONL, NDJSON, up to 48 MB through the
+  UI, normalised and deduped like everything else
+- English and French interface, written by hand; AI posting translation is
+  opt-in, off by default, cached per posting
+- 10 colorways, each with light and dark; ⌘K command palette; keyboard-first
+  feed (`j`/`k` move, `s` save, `x` dismiss)
+- A public reading room at `/jobs`: the same index with no account, no CV and
+  no install, so people can browse before they ever clone anything
+
+---
+
+## Quick start
+
+Requires **Node 22.18 or newer** (for the built-in `node:sqlite`). No database
+server, no Python, no Docker required.
+
+```bash
+git clone https://github.com/SaddexRnx/sift.git sift
+cd sift
+npm run setup     # installs and builds the web app
+npm start
+```
+
+Open `http://localhost:4173`, create the first account, paste your CV, and press
+**Sweep everything**. The first scan against the 38 pre-configured company boards
+plus 13 public feeds takes a few minutes and yields tens of thousands of postings.
+
+The server has **zero runtime npm dependencies**; `node_modules` exists only to
+build the frontend. If `web/dist` is already built, `npm start` alone is enough.
+
+### Docker
+
+```bash
+docker compose up -d
+```
+
+The image is `node:24-alpine`, builds the frontend in a first stage, and keeps
+SQLite in a named volume at `/data`. See `docker-compose.yml` for the two
+settings worth changing before a public box: `REGISTRATION` and `ADMIN_EMAIL`.
+
+---
+
+## Configuration
+
+Everything lives in `.env` (copy `.env.example`). All of it is optional.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `4173` | HTTP port |
+| `DATA_DIR` | `./data` | Where `sift.db` lives; back up this folder |
+| `REGISTRATION` | `open` | `open`, `invite`, or `closed` |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | none | Bootstrap the first admin on an empty database |
+| `SECURE_COOKIES` | `false` | Set to `true` behind HTTPS |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for client IP; only behind a proxy |
+| `API_KEY` | none | Bearer token for read-only automation |
+| `SCAN_EVERY_HOURS` | `6` | Sweep cadence; `0` disables the scheduler |
+| `SCAN_PAGE_CAP` | `2000` | Max postings kept per provider per sweep |
+| `SCAN_CONCURRENCY` | `6` | Boards and feeds fetched at once |
+| `BOARDS_PER_SCAN` | `1200` | Company boards visited per full sweep; the rest rotate |
+| `ADZUNA_APP_ID` / `ADZUNA_APP_KEY` / `ADZUNA_COUNTRIES` | none / `fr,de,gb,nl` | Aggregator, 16 countries |
+| `FT_CLIENT_ID` / `FT_CLIENT_SECRET` | none | France Travail (official French source) |
+| `JOOBLE_KEY` / `JOOBLE_LOCATIONS` | none / `France,Germany` | Aggregator, 69 countries |
+
+Source keys belong to the machine (environment variables). Model keys are set in
+**Settings → AI** and stored in the database, so a restart never loses them and a
+regular user never sees them. An adapter whose key is missing is skipped and
+shown as *needs key* in Sources, never as a failed sweep.
+
+---
+
+## How a posting travels
+
+```
+ DISCOVER           VERIFY                 SCORE               TRACK
+ 28 adapters   →   dedupe + liveness   →   rules → model   →   pipeline
+```
+
+**Discover.** Each adapter knows one API shape. ATS boards are queried per
+company; public feeds are queried whole. A company can be added by pasting its
+careers URL, or by name: `POST /api/sources/discover` asks the ATS boards
+themselves which token answers for that name, and returns the board with its
+live posting count before anything is written to the index.
+
+**Verify.** Liveness is checked per posting, not per board. Two keys decide
+identity: `identity = sha1(provider|external_id)` is unique and never merged
+away, so a board's inventory stays intact; `fingerprint = company|title|city`
+is the cross-board grouping key, and two rows only fold when their bodies are
+near-identical and their titles share most tokens. When a merge happens, the
+richer description wins, the earliest posting date is kept, and every source is
+preserved.
+
+**Score.** Five weighted dimensions with five gates that can veto first. Any
+failed gate caps the score at 35; a posting that refuses sponsorship caps at 25.
+You can always see which rule fired, and override the gate with a reason.
+A second opinion from a connected model is one click on the job page, never a
+background sweep.
+
+**Track.** States are append-only events. The pipeline is a view over that log,
+and Insights turns it into reply rate per source.
+
+---
+
+## The pages
+
+| Page | What it is for |
+| --- | --- |
+| **Today** | What changed since yesterday: fresh postings, strong matches, follow-ups that are due, sweep status |
+| **Scout** | The best the index has found for your CV lately, re-checked every 30 seconds while "keep searching" is on |
+| **Feed** | Every posting, filterable by market, state, score, source and remote |
+| **Job** | The posting as prose, the fit panel with gates and CV evidence, the application workspace (CV and letter as PDF, ATS report, email, interview kit, outreach, negotiation) |
+| **Pipeline** | Five columns over the state log: saved, applied, interview, offer, closed |
+| **Sources** | Adapter health, company boards, board search, dataset import, sweep history |
+| **Insights** | Reply rate per source, applications by company, boards that stopped answering |
+| **Profile** | Targets, skills, languages, gates, CV; saving re-derives the facts and re-ranks the index |
+| **Settings** | Account, model connections, sweep cadence, people and invites |
+
+---
+
+## The board directory
+
+The built-in list is a starting point. StoreSignal publishes a free directory of
+15,647 public ATS boards. Import it with:
+
+```bash
+npm run directory
+```
+
+A full sweep visits 1,200 boards, ordered by the one that has waited longest, so
+the whole directory rotates without hammering every ATS on every run. Set
+`BOARDS_PER_SCAN` to change the batch size. The directory is by
+[StoreSignal](https://github.com/storesignalhq/ats-job-boards), CC BY 4.0.
+
+### What it does not do
+
+- **No auto-apply.** It prepares, scores and tracks; you press submit.
+- **No LinkedIn, Indeed or Glassdoor scraping.** Their terms forbid it and a ban
+  is not a feature. Adzuna and Jooble license much of the same inventory through
+  a free key, and France Travail is the official source for France.
+- **No cloud dependency.** Nothing leaves the machine unless you add a model
+  key, and then only the posting text you explicitly send.
+
+---
+
+## CLI
+
+```bash
+npm start                            # run the server
+node server/src/cli.ts scan          # sweep everything, print progress, exit
+node server/src/cli.ts doctor        # probe every adapter and report
+node server/src/cli.ts repair        # recompute derived fields after an upgrade
+node server/src/cli.ts dedupe        # fold duplicates that predate the current rules
+node server/src/cli.ts verify 50     # fetch 50 postings, mark the closed ones
+node server/src/cli.ts discover acme.com   # which board answers for this name
+npm test                             # normaliser, dedupe, scoring and workspace tests
+```
+
+---
+
+## API
+
+Session cookie auth for the web app; `Authorization: Bearer $API_KEY` for
+scripts (read-only, acts as the first admin).
+
+```
+GET  /api/health          GET  /api/me                  GET  /api/catalog
+GET  /api/scout?min=&days=&since=          →  best matches for your CV
+GET  /api/jobs?q=&state=&source=&remote=&minScore=&sort=&scope=cv|all
+GET  /api/jobs/:id        POST /api/jobs/:id/state      { state, reason? }
+POST /api/jobs/:id/score  { deep?: true }
+GET  /api/jobs/:id/email  GET  /api/jobs/:id/interview  GET /api/jobs/:id/outreach
+GET  /api/jobs/:id/negotiation            GET /api/followups?within=7
+GET  /api/jobs/:id/documents/:kind/pdf?theme=paper&version=
+GET  /api/jobs/:id/documents/:kind/ats?version=
+GET  /api/stats           GET  /api/pipeline            GET /api/insights
+GET  /api/sources         POST /api/scan { scope? }     POST /api/sources/discover
+```
+
+---
+
+## Where the AI is (and is not)
+
+Sift works with **no model at all**, and that is the default. The `AI off` chip
+in the top bar is the honest status: nothing you see is generated.
+
+Rules, never a model: fetching, dedupe, liveness, every fit score, the coverage
+figure, cover letters written from lines of your CV.
+
+A model can be asked, one click at a time: a second opinion on one posting, a
+tailored summary, a polished letter, the application email. Connect any
+OpenAI-compatible endpoint in **Settings → AI**:
+
+```
+Base URL   http://localhost:11434/v1     (Ollama on your own machine)
+Model      llama3.1:8b
+API key    anything                      (Ollama ignores it)
+```
+
+Press **Test** and Sift sends one short prompt and prints the answer. When a
+packet is prepared with a model connected, the CV summary, letter and email are
+written by the model, with your local drafts kept as the fallback if a provider
+fails, so the click always returns something usable.
+
+---
+
+## Project structure
+
+```
+server/src/
+  index.ts        boot: .env, database, scheduler, one port
+  app.ts          the API, one file
+  http.ts         the router: no framework, no dependencies
+  auth.ts         accounts, sessions, the bootstrap admin
+  core/           the engine: rules, tailor, cv, pdf, liveness, upsert, llm
+  providers/      one file per adapter shape: ats, feeds, aggregators
+web/src/
+  pages/          one file per screen
+  components/     the shared rows, pickers and the application workspace
+  i18n.ts         the whole language, en and fr
+data/             sift.db lives here; the only thing to back up
+```
+
+## License
+
+MIT.
+
+## Author
+
+Built by [SaddexRnx](https://github.com/SaddexRnx) ·
+[github.com/SaddexRnx/sift](https://github.com/SaddexRnx/sift)

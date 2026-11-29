@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang='en'>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<meta name='color-scheme' content='light'>
+<title>Sift — three design directions</title>
+<link rel='preconnect' href='https://fonts.googleapis.com'>
+<link rel='preconnect' href='https://fonts.gstatic.com' crossorigin>
+<link href='https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&amp;family=DM+Mono:wght@400;500&amp;family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=Instrument+Sans:wght@400;500;600&amp;display=swap' rel='stylesheet'>
+<style>
+:root {
+  --studio-bg: #dedad0;
+  --studio-panel: #f4f0e7;
+  --studio-ink: #1b1a16;
+  --studio-muted: #6d695e;
+  --studio-line: rgba(27, 26, 22, 0.16);
+  --studio-line-soft: rgba(27, 26, 22, 0.09);
+  --ease: cubic-bezier(0.2, 0.65, 0.25, 1);
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--studio-bg);
+  color: var(--studio-ink);
+  font-family: 'Instrument Sans', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+svg { display: block; }
+::selection { background: rgba(163, 63, 43, 0.22); }
+.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.skip { position: fixed; top: -60px; left: 16px; z-index: 100; background: #fff; padding: 10px 14px; }
+.skip:focus { top: 10px; }
+
+/* ---------- studio chrome ---------- */
+.studio {
+  position: sticky; top: 0; z-index: 60;
+  background: rgba(242, 238, 229, 0.94);
+  border-bottom: 1px solid var(--studio-line);
+  backdrop-filter: blur(14px);
+}
+.studio-inner {
+  max-width: 1440px; margin: 0 auto; padding: 0 24px; min-height: 62px;
+  display: flex; align-items: center; gap: 26px;
+}
+.studio-brand { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; }
+.studio-brand b { font-family: 'Fraunces', Georgia, serif; font-size: 20px; font-weight: 600; letter-spacing: -0.025em; }
+.studio-brand span { font-size: 11px; color: var(--studio-muted); }
+.studio-tabs { display: flex; align-items: stretch; gap: 2px; margin-left: auto; }
+.studio-tab {
+  display: flex; align-items: center; gap: 7px; padding: 0 12px; min-height: 62px;
+  border: 0; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--studio-muted); font-size: 12px; transition: color .18s var(--ease), border-color .18s var(--ease);
+}
+.studio-tab b { font-family: 'DM Mono', ui-monospace, monospace; font-size: 10px; font-weight: 400; color: #8a8578; }
+.studio-tab:hover { color: var(--studio-ink); }
+.studio-tab[aria-selected='true'] { color: var(--studio-ink); border-bottom-color: #a33f2b; }
+.studio-tab[aria-selected='true'] b { color: #a33f2b; }
+.studio-hint { font-size: 11px; color: var(--studio-muted); white-space: nowrap; }
+
+.intro { max-width: 1440px; margin: 0 auto; padding: 34px 24px 18px; display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; }
+.intro-copy { max-width: 720px; }
+.intro .eyebrow { margin-bottom: 8px; }
+.intro h1 { margin: 0; font-family: 'Fraunces', Georgia, serif; font-size: clamp(34px, 4vw, 54px); font-weight: 500; line-height: 0.98; letter-spacing: -0.035em; }
+.intro p { margin: 12px 0 0; max-width: 620px; color: var(--studio-muted); font-size: 14px; line-height: 1.55; }
+.intro-side { display: flex; align-items: center; gap: 14px; flex: none; }
+.choose {
+  display: inline-flex; align-items: center; gap: 9px; min-height: 40px; padding: 0 15px;
+  border: 1px solid var(--studio-ink); background: var(--studio-ink); color: #f7f3ea;
+  font-size: 12px; font-weight: 500; transition: background .18s var(--ease), color .18s var(--ease);
+}
+.choose:hover { background: #a33f2b; border-color: #a33f2b; }
+.choose.is-chosen { background: #2f4b3b; border-color: #2f4b3b; }
+.eyebrow { font-family: 'DM Mono', ui-monospace, monospace; font-size: 10px; letter-spacing: 0.02em; color: var(--studio-muted); }
+
+.app-frame { max-width: 1440px; margin: 0 auto; padding: 0 24px; }
+.app { position: relative; overflow: hidden; border: 1px solid rgba(27, 26, 22, 0.18); }
+
+/* ---------- shared app structure ---------- */
+.cx-app { font-size: 14px; color: var(--ink); }
+.cx-top { display: flex; align-items: center; gap: 25px; min-height: 62px; padding: 0 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.cx-brand { display: flex; align-items: center; gap: 9px; font-size: 22px; font-weight: 600; letter-spacing: -0.04em; white-space: nowrap; }
+.sift-mark { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; width: 21px; height: 21px; flex: none; }
+.sift-mark i { display: block; background: currentColor; }
+.sift-mark i:nth-child(1) { height: 55%; align-self: end; }
+.sift-mark i:nth-child(2) { height: 78%; align-self: end; }
+.sift-mark i:nth-child(3) { height: 100%; align-self: end; }
+.sift-mark i:nth-child(4) { height: 78%; align-self: end; }
+.sift-mark i:nth-child(5) { height: 55%; align-self: end; }
+.cx-nav { display: flex; align-items: center; gap: 20px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.cx-nav a { padding: 22px 0 20px; border-bottom: 1px solid transparent; transition: color .16s var(--ease), border-color .16s var(--ease); }
+.cx-nav a:hover { color: var(--ink); }
+.cx-nav a.is-on { color: var(--ink); border-bottom-color: var(--accent); }
+.cx-tools { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.cx-icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: var(--r); background: transparent; color: var(--muted); }
+.cx-icon-btn:hover { color: var(--ink); border-color: var(--line-strong); }
+.avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--ink); color: var(--surface); font-family: var(--mono); font-size: 10px; }
+.cx-page { padding: 26px 28px 32px; }
+.cx-kicker { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+.cx-title { margin: 8px 0 0; font-family: var(--display); font-size: clamp(32px, 4.6vw, 58px); font-weight: var(--display-weight); line-height: 0.96; letter-spacing: -0.04em; color: var(--ink); }
+.cx-sub { margin: 10px 0 0; max-width: 570px; color: var(--text-body); font-size: 13.5px; line-height: 1.55; }
+.cx-mobile-filter { display: none; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r); background: transparent; color: var(--ink); font-size: 12px; font-weight: 500; transition: background .16s var(--ease), border-color .16s var(--ease), color .16s var(--ease); }
+.btn:hover { border-color: var(--accent); color: var(--accent-text); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-ink); }
+.btn-sm { min-height: 28px; padding: 0 9px; font-size: 11px; }
+.text-btn { border: 0; background: transparent; padding: 0; color: var(--muted); font-size: 11.5px; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.text-btn:hover { color: var(--accent-text); }
+
+/* ---------- filter controls (shared) ---------- */
+.filters { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 15px; }
+.filters.is-closed { display: none; }
+.filters-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.filters-title { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
+.filters-title span { font-family: var(--mono); font-size: 10px; font-weight: 400; color: var(--muted); }
+.f-link { border: 0; background: transparent; padding: 0; color: var(--muted); font-size: 11px; text-decoration: underline; text-underline-offset: 3px; }
+.f-link:hover { color: var(--accent-text); }
+.f-search { display: flex; align-items: center; gap: 8px; padding: 10px 0 8px; margin-top: 8px; border-bottom: 1px solid var(--line-strong); color: var(--muted); }
+.f-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 12.5px; }
+.f-search input::placeholder { color: var(--faint); }
+.f-search kbd { font-family: var(--mono); font-size: 9px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 2px 4px; }
+.facet { padding: 13px 0; border-top: 1px solid var(--line); }
+.facet:first-of-type { border-top: 0; }
+.facet-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.facet-head label, .facet-head .facet-label { font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.facet-head em { font-style: normal; font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+.mini-search { display: flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: var(--r-sm, 4px); padding: 0 8px; height: 30px; color: var(--muted); background: var(--surface); }
+.mini-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 11px; }
+.mini-search input::placeholder { color: var(--faint); }
+.checklist { display: grid; gap: 2px; margin-top: 7px; }
+.check { position: relative; display: grid; grid-template-columns: 15px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 24px; font-size: 11.5px; color: var(--text-body); cursor: pointer; }
+.check input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.check .box { width: 14px; height: 14px; border: 1px solid var(--line-strong); border-radius: 2px; display: grid; place-items: center; color: var(--accent-ink); background: transparent; transition: background .14s var(--ease), border-color .14s var(--ease); }
+.check input:checked + .box { background: var(--accent); border-color: var(--accent); }
+.check input:checked + .box::after { content: ''; width: 7px; height: 4px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg) translateY(-1px); }
+.check input:focus-visible + .box { outline: 2px solid var(--focus); outline-offset: 2px; }
+.check-n { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+.facet-more { display: flex; align-items: center; gap: 5px; border: 0; background: transparent; padding: 6px 0 0; color: var(--accent-text); font-size: 10.5px; }
+.facet-more:hover { text-decoration: underline; text-underline-offset: 3px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: var(--r-sm, 4px); overflow: hidden; background: var(--surface); }
+.seg button { flex: 1; border: 0; border-right: 1px solid var(--line); background: transparent; min-height: 29px; padding: 0 5px; color: var(--muted); font-size: 10.5px; }
+.seg button:last-child { border-right: 0; }
+.seg button.is-on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.seg button:hover { color: var(--ink); }
+.range { width: 100%; height: 18px; margin: 5px 0 0; accent-color: var(--accent); cursor: ew-resize; }
+.range-scale { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 9px; color: var(--muted); margin-top: 1px; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 27px; font-size: 11px; color: var(--text-body); }
+.switch input { appearance: none; width: 27px; height: 15px; border-radius: 999px; background: var(--line-strong); position: relative; flex: none; transition: background .18s var(--ease); }
+.switch input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--surface); transition: transform .18s var(--ease); }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { transform: translateX(12px); background: var(--accent-ink); }
+.switch input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.f-apply { width: 100%; margin-top: 2px; }
+.filters-foot { padding-top: 12px; margin-top: 2px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.filters-foot span { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text-body); font-size: 10.5px; }
+.chip button { border: 0; background: transparent; padding: 0; color: var(--muted); display: grid; place-items: center; }
+.chip button:hover { color: var(--ink); }
+
+/* ---------- job rows (shared) ---------- */
+.jobs-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 12px; }
+.jobs-heading { font-family: var(--display); font-size: 24px; font-weight: var(--display-weight); letter-spacing: -0.025em; margin: 0; }
+.jobs-heading b { font-weight: inherit; color: var(--accent-text); }
+.jobs-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); margin-top: 4px; }
+.jobs-sort { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.jobs-sort button { border: 1px solid var(--line); border-radius: var(--r-sm, 4px); background: var(--surface); min-height: 29px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.job-list { border-top: 1px solid var(--line-strong); }
+.job { position: relative; display: grid; grid-template-columns: 57px minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px 4px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background .16s var(--ease); }
+.job:hover { background: var(--hover); }
+.job.is-selected { background: var(--selected); }
+.job.is-selected::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--accent); }
+.job-score { padding-top: 1px; }
+.job-score strong { display: block; font-family: var(--mono); font-size: 19px; line-height: 1; font-weight: 500; letter-spacing: -0.04em; color: var(--ink); }
+.slots { display: flex; align-items: flex-end; gap: 2px; height: 11px; margin-top: 6px; }
+.slots i { display: block; width: 4px; height: 9px; background: var(--slot); }
+.slots i:nth-child(2) { height: 10px; }
+.slots i:nth-child(3) { height: 11px; }
+.slots i:nth-child(4) { height: 10px; }
+.slots i.on { background: var(--accent); }
+.job-main { min-width: 0; }
+.job-top { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+.job-title { margin: 0; font-size: 14px; line-height: 1.3; font-weight: 600; letter-spacing: -0.012em; color: var(--ink); }
+.tag-new { font-family: var(--mono); font-size: 8px; color: var(--accent-text); background: var(--accent-soft); border: 1px solid var(--accent-line); padding: 2px 4px; border-radius: 2px; }
+.job-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
+.job-sub .company { color: var(--text-body); font-weight: 500; }
+.job-sub .dot { width: 2px; height: 2px; border-radius: 50%; background: var(--faint); }
+.job-why { margin: 7px 0 0; max-width: 620px; color: var(--text-body); font-size: 11.5px; line-height: 1.45; }
+.job-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; font-family: var(--mono); font-size: 9px; color: var(--faint); }
+.job-meta span { display: inline-flex; align-items: center; gap: 4px; }
+.job-meta .sep { width: 1px; height: 10px; background: var(--line); }
+.job-side { display: flex; align-items: center; gap: 4px; }
+.job-save { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid transparent; background: transparent; border-radius: 4px; color: var(--muted); }
+.job-save:hover { border-color: var(--line); color: var(--ink); }
+.job-market, .job-pay, .job-date { display: none; }
+.job-expand { border-bottom: 1px solid var(--line); background: var(--selected); padding: 0 16px 14px 75px; }
+.expand-grid { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 22px; padding-top: 13px; border-top: 1px solid var(--line); }
+.micro { display: block; font-family: var(--mono); font-size: 8.5px; color: var(--muted); margin-bottom: 5px; }
+.expand-grid p { margin: 0; color: var(--text-body); font-size: 11px; line-height: 1.45; }
+.doc-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.doc-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 3px; padding: 3px 5px; font-family: var(--mono); font-size: 8.5px; color: var(--text-body); background: var(--surface); }
+.doc-chip .dot-ok { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.expand-cta .btn { min-height: 30px; font-size: 10.5px; }
+
+/* ---------- A: The Ledger ---------- */
+#world-a .app { background: #f4efe3; border-radius: 2px; --surface: #f4efe3; --panel: #ece5d6; --ink: #1d1e18; --text-body: #44443a; --muted: #777265; --faint: #938d7e; --line: #d8cebc; --line-strong: #bcb19b; --accent: #2f4b3b; --accent-hover: #253c2f; --accent-soft: #dde4d8; --accent-text: #2f4b3b; --accent-ink: #f4efe3; --accent-line: #aebba6; --selected: #e9e1d0; --hover: #efe8da; --slot: #d0c4b0; --focus: #a33f2b; --display: 'Fraunces', Georgia, serif; --display-weight: 500; --mono: 'DM Mono', ui-monospace, monospace; --r: 2px; --r-sm: 2px; }
+#world-a .cx-top { border-bottom-color: #d8cebc; }
+#world-a .sift-mark { color: #2f4b3b; }
+#world-a .cx-page { padding: 26px 30px 34px; }
+#world-a .a-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; padding-bottom: 20px; border-bottom: 1px solid #c8bda9; }
+#world-a .a-title { max-width: 720px; }
+#world-a .a-head-stat { display: flex; align-items: flex-end; gap: 10px; padding-bottom: 4px; flex: none; }
+#world-a .a-sieve { display: flex; align-items: flex-end; gap: 3px; height: 44px; padding-right: 8px; }
+#world-a .a-sieve i { display: block; width: 5px; background: #a33f2b; transform-origin: bottom; animation: a-rise .7s var(--ease) both; }
+#world-a .a-sieve i:nth-child(1) { height: 21px; animation-delay: .06s; }
+#world-a .a-sieve i:nth-child(2) { height: 31px; animation-delay: .12s; }
+#world-a .a-sieve i:nth-child(3) { height: 44px; animation-delay: .18s; }
+#world-a .a-sieve i:nth-child(4) { height: 31px; animation-delay: .24s; }
+#world-a .a-sieve i:nth-child(5) { height: 21px; animation-delay: .3s; }
+#world-a .a-stat { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: right; }
+#world-a .a-stat strong { font-family: 'DM Mono', monospace; font-size: 22px; font-weight: 500; letter-spacing: -0.05em; line-height: 1; }
+#world-a .a-stat span { font-size: 10px; line-height: 1.4; color: #777265; max-width: 136px; }
+#world-a .a-layout { display: grid; grid-template-columns: 286px minmax(0, 1fr); gap: 30px; align-items: start; padding-top: 22px; }
+#world-a .a-filters { position: sticky; top: 84px; }
+#world-a .a-results { min-width: 0; }
+#world-a .a-results-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 10px; }
+#world-a .a-results-head h2 { margin: 0; font-family: 'Fraunces', Georgia, serif; font-size: 25px; font-weight: 500; letter-spacing: -0.025em; }
+#world-a .a-results-head h2 b { color: #2f4b3b; font-weight: inherit; }
+#world-a .a-results-head p { margin: 3px 0 0; font-family: 'DM Mono', monospace; font-size: 9.5px; color: #777265; }
+#world-a .a-sort { display: flex; align-items: center; gap: 7px; font-size: 10.5px; color: #777265; }
+#world-a .a-sort button { border: 1px solid #c8bda9; background: #f4efe3; min-height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; }
+#world-a .a-active { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 10px 0 0; }
+#world-a .a-active .chip { background: transparent; border-color: #c8bda9; border-radius: 2px; min-height: 24px; color: #555346; }
+#world-a .a-list { margin-top: 10px; border-top: 1px solid #bcb19b; }
+#world-a .a-list .job { padding: 15px 4px; }
+#world-a .a-list .job-title { font-size: 14px; }
+#world-a .a-foot { display: flex; justify-content: space-between; gap: 16px; padding-top: 12px; color: #777265; font-family: 'DM Mono', monospace; font-size: 9px; }
+#world-a .a-foot kbd { font-family: 'DM Mono', monospace; border: 1px solid #c8bda9; padding: 1px 3px; font-size: 8px; color: #555346; }
+#world-a .a-filter-label { color: #777265; }
+#world-a .filters-title { font-family: 'Fraunces', Georgia, serif; font-size: 18px; font-weight: 500; letter-spacing: -0.02em; }
+#world-a .filters-title span { font-family: 'DM Mono', monospace; font-size: 9px; }
+#world-a .facet-head label, #world-a .facet-head .facet-label { font-family: 'Instrument Sans', sans-serif; }
+#world-a .a-mobile-toggle { display: none; }
+@keyframes a-rise { from { transform: scaleY(0); opacity: .2; } to { transform: scaleY(1); opacity: 1; } }
+
+/* ---------- B: Query Desk ---------- */
+#world-b .app { background: #f4f6f1; border-radius: 18px; --surface: #ffffff; --panel: #ffffff; --ink: #11161a; --text-body: #3f4845; --muted: #727b76; --faint: #98a19a; --line: #dce2da; --line-strong: #c6cfc5; --accent: #2547ff; --accent-hover: #1836d8; --accent-soft: #e5e9ff; --accent-text: #1e3dd4; --accent-ink: #ffffff; --accent-line: #b9c3ff; --selected: #f0f4d8; --hover: #f6f8f2; --slot: #d8dfd5; --focus: #2547ff; --display: 'Bricolage Grotesque', 'Instrument Sans', sans-serif; --display-weight: 600; --mono: 'DM Mono', ui-monospace, monospace; --r: 12px; --r-sm: 8px; }
+#world-b .cx-top { min-height: 66px; border-bottom-color: #dce2da; }
+#world-b .sift-mark { color: #2547ff; }
+#world-b .cx-brand { color: #11161a; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; letter-spacing: -0.05em; }
+#world-b .cx-brand .brand-dot { width: 6px; height: 6px; border-radius: 50%; background: #d9ef67; margin-left: 1px; margin-bottom: 2px; align-self: flex-end; }
+#world-b .cx-nav a.is-on { border-bottom-color: #2547ff; }
+#world-b .cx-page { padding: 28px 30px 34px; }
+#world-b .b-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
+#world-b .b-title { max-width: 760px; font-size: clamp(36px, 5vw, 62px); line-height: .94; }
+#world-b .b-title em { font-style: normal; color: #2547ff; }
+#world-b .b-head-note { max-width: 210px; color: #727b76; font-size: 11.5px; line-height: 1.5; border-left: 1px solid #c6cfc5; padding-left: 12px; }
+#world-b .b-query { margin-top: 22px; background: #fff; border: 1px solid #dce2da; border-radius: 16px; padding: 14px 16px 12px; box-shadow: 0 10px 30px rgba(18, 30, 23, 0.045); }
+#world-b .b-query-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#world-b .b-query-label { font-family: 'DM Mono', monospace; font-size: 9px; color: #727b76; }
+#world-b .b-query-live { display: inline-flex; align-items: center; gap: 5px; font-family: 'DM Mono', monospace; font-size: 9px; color: #2547ff; }
+#world-b .b-query-live i { width: 5px; height: 5px; border-radius: 50%; background: #2547ff; }
+#world-b .b-sentence { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px 9px; margin: 8px 0 12px; font-size: clamp(18px, 2.5vw, 28px); line-height: 1.2; letter-spacing: -0.03em; }
+#world-b .b-sentence .word { color: #727b76; font-weight: 400; }
+#world-b .b-token { display: inline-flex; align-items: center; gap: 6px; border: 0; border-bottom: 2px solid #2547ff; background: transparent; padding: 0 0 2px; color: #11161a; font-size: inherit; font-weight: 600; letter-spacing: inherit; }
+#world-b .b-token:hover { color: #2547ff; }
+#world-b .b-token .icon { width: 13px; height: 13px; color: #2547ff; }
+#world-b .b-query-actions { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid #edf0eb; }
+#world-b .b-query-actions .b-count { font-size: 10.5px; color: #727b76; }
+#world-b .b-query-actions .b-count b { color: #11161a; }
+#world-b .b-filter-btn { margin-left: auto; background: #d9ef67; border: 1px solid #c4da51; color: #11161a; }
+#world-b .b-filter-btn:hover { background: #cde65b; border-color: #b9d144; color: #11161a; }
+#world-b .b-filter-btn .icon { width: 13px; height: 13px; }
+#world-b .b-run { background: #2547ff; border-color: #2547ff; color: #fff; }
+#world-b .b-body { display: grid; grid-template-columns: minmax(0, 1fr) 306px; gap: 20px; align-items: start; margin-top: 20px; }
+#world-b .b-results { min-width: 0; background: #fff; border: 1px solid #dce2da; border-radius: 14px; overflow: hidden; }
+#world-b .b-results-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; padding: 16px 16px 12px; }
+#world-b .b-results-head h2 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 21px; font-weight: 600; letter-spacing: -0.03em; }
+#world-b .b-results-head h2 b { color: #2547ff; font-weight: inherit; }
+#world-b .b-results-head p { margin: 3px 0 0; font-family: 'DM Mono', monospace; font-size: 9px; color: #727b76; }
+#world-b .b-table-head { display: grid; grid-template-columns: 46px minmax(0, 1fr) 120px 94px 58px; gap: 12px; align-items: center; padding: 7px 16px; border-top: 1px solid #edf0eb; border-bottom: 1px solid #edf0eb; font-family: 'DM Mono', monospace; font-size: 8px; color: #8b968e; }
+#world-b .b-table-head span:first-child { text-align: center; }
+#world-b .b-results .job { grid-template-columns: 46px minmax(0, 1fr) 120px 94px 58px; align-items: center; gap: 12px; padding: 12px 16px; border-bottom-color: #edf0eb; }
+#world-b .b-results .job.is-selected { background: #f0f4d8; }
+#world-b .b-results .job.is-selected::before { background: #2547ff; width: 2px; }
+#world-b .b-results .job-title { font-size: 13px; }
+#world-b .b-results .job-why { display: none; }
+#world-b .b-results .job-meta { display: none; }
+#world-b .b-results .job-market, #world-b .b-results .job-pay, #world-b .b-results .job-date { display: block; font-size: 10px; color: #3f4845; }
+#world-b .b-results .job-pay { font-family: 'DM Mono', monospace; font-size: 9px; color: #727b76; }
+#world-b .b-results .job-date { font-family: 'DM Mono', monospace; font-size: 9px; color: #727b76; text-align: right; }
+#world-b .b-results .job-side { display: none; }
+#world-b .b-score-ring { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: conic-gradient(#2547ff calc(var(--score) * 1%), #e4e9e2 0); position: relative; }
+#world-b .b-score-ring::before { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: #fff; }
+#world-b .b-score-ring strong { position: relative; z-index: 1; font-family: 'DM Mono', monospace; font-size: 10px; font-weight: 500; letter-spacing: -0.04em; }
+#world-b .b-results .job.is-selected .b-score-ring::before { background: #f0f4d8; }
+#world-b .b-expand { background: #f6f8f2; border-bottom: 1px solid #dce2da; padding: 0 16px 14px 74px; }
+#world-b .b-expand .expand-grid { grid-template-columns: 1.2fr 1fr 1.1fr; border-top-color: #dce2da; }
+#world-b .b-filters { position: sticky; top: 84px; border-radius: 14px; box-shadow: 0 10px 30px rgba(18, 30, 23, 0.04); }
+#world-b .b-filters .filters-title { font-family: 'Bricolage Grotesque', sans-serif; font-size: 15px; letter-spacing: -0.02em; }
+#world-b .b-filters .f-apply { background: #2547ff; border-color: #2547ff; color: #fff; }
+#world-b .b-filters .f-apply:hover { background: #1836d8; border-color: #1836d8; color: #fff; }
+#world-b .b-pay-value { font-family: 'DM Mono', monospace; font-size: 12px; color: #11161a; }
+#world-b .b-source-row { display: flex; flex-wrap: wrap; gap: 4px; }
+#world-b .b-source { border: 1px solid #dce2da; border-radius: 5px; padding: 3px 6px; font-family: 'DM Mono', monospace; font-size: 8px; color: #727b76; background: #fafbf8; }
+#world-b .b-source.is-on { border-color: #b9c3ff; background: #e5e9ff; color: #1e3dd4; }
+#world-b .b-foot { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; font-family: 'DM Mono', monospace; font-size: 9px; color: #727b76; }
+#world-b .b-foot .icon { width: 13px; height: 13px; }
+#world-b .b-mobile-toggle { display: none; }
+
+/* ---------- C: Signal ---------- */
+#world-c .app { background: #0c1412; border-radius: 3px; --surface: #0e1916; --panel: #111d19; --ink: #eee7d7; --text-body: #c4c9ba; --muted: #8a978d; --faint: #647269; --line: #24342e; --line-strong: #34463e; --accent: #ff7448; --accent-hover: #ee6237; --accent-soft: #2b211c; --accent-text: #ff8d67; --accent-ink: #14100d; --accent-line: #6b3b2c; --selected: #17241f; --hover: #131f1b; --slot: #2b3a32; --focus: #ff7448; --display: 'IBM Plex Sans', 'Segoe UI', sans-serif; --display-weight: 500; --mono: 'IBM Plex Mono', ui-monospace, monospace; --r: 2px; --r-sm: 2px; }
+#world-c .app { background-image: radial-gradient(rgba(238, 231, 215, 0.07) 0.7px, transparent 0.7px); background-size: 18px 18px; }
+#world-c .cx-top { background: rgba(12, 20, 18, 0.82); border-bottom-color: #24342e; }
+#world-c .sift-mark { color: #ff7448; }
+#world-c .cx-brand { font-family: 'IBM Plex Mono', monospace; font-size: 17px; letter-spacing: -0.02em; font-weight: 500; }
+#world-c .cx-nav { font-family: 'IBM Plex Mono', monospace; font-size: 10px; gap: 18px; }
+#world-c .cx-nav a.is-on { color: #eee7d7; border-bottom-color: #ff7448; }
+#world-c .c-status { display: flex; align-items: center; gap: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 9px; color: #8a978d; white-space: nowrap; }
+#world-c .c-status i { width: 5px; height: 5px; border-radius: 50%; background: #b7d39b; }
+#world-c .cx-page { padding: 24px 30px 0; }
+#world-c .c-hero { display: grid; grid-template-columns: minmax(0, 1fr) 258px; gap: 24px; align-items: center; padding-bottom: 18px; border-bottom: 1px solid #24342e; }
+#world-c .c-title { max-width: 720px; font-size: clamp(36px, 5vw, 58px); line-height: .98; letter-spacing: -0.035em; }
+#world-c .c-sub { max-width: 550px; color: #aeb7a9; font-size: 12.5px; }
+#world-c .c-dial { position: relative; width: 210px; height: 210px; justify-self: end; }
+#world-c .c-dial svg { width: 100%; height: 100%; overflow: visible; }
+#world-c .c-dial .sweep { transform-origin: 120px 120px; animation: c-sweep 1.8s var(--ease) .25s both; }
+#world-c .c-dial-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+#world-c .c-dial-center strong { font-family: 'IBM Plex Mono', monospace; font-size: 25px; font-weight: 500; letter-spacing: -0.06em; line-height: 1; color: #eee7d7; }
+#world-c .c-dial-center span { font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #8a978d; margin-top: 5px; }
+#world-c .c-ticker { display: flex; align-items: stretch; gap: 0; overflow: hidden; border-bottom: 1px solid #24342e; }
+#world-c .c-ticker-item { display: flex; align-items: baseline; gap: 6px; padding: 9px 12px; border-right: 1px solid #24342e; font-family: 'IBM Plex Mono', monospace; font-size: 9px; color: #8a978d; white-space: nowrap; }
+#world-c .c-ticker-item b { color: #eee7d7; font-weight: 400; }
+#world-c .c-ticker-item.is-on { background: #2b211c; color: #ff8d67; }
+#world-c .c-ticker-item.is-on b { color: #ff8d67; }
+#world-c .c-board { margin: 18px 0 0; border: 1px solid #34463e; background: rgba(14, 25, 22, 0.88); }
+#world-c .c-board-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 14px; border-bottom: 1px solid #24342e; }
+#world-c .c-board-head .filters-title { font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 400; letter-spacing: .01em; flex-direction: row; align-items: baseline; gap: 9px; }
+#world-c .c-board-search { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 8px 14px; border-bottom: 1px solid #24342e; }
+#world-c .c-search { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; color: #8a978d; }
+#world-c .c-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: #eee7d7; font-family: 'IBM Plex Mono', monospace; font-size: 9px; }
+#world-c .c-search input::placeholder { color: #647269; }
+#world-c .c-search kbd { border: 1px solid #34463e; padding: 1px 3px; font-size: 8px; color: #8a978d; }
+#world-c .c-source-inline { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #8a978d; }
+#world-c .c-source-inline button { border: 1px solid #34463e; background: #0c1412; color: #c4c9ba; font-family: 'IBM Plex Mono', monospace; font-size: 8px; padding: 2px 5px; }
+#world-c .c-source-inline button:hover { border-color: #ff7448; color: #eee7d7; }
+#world-c .c-source-inline button.is-on { border-color: #ff7448; background: #2b211c; color: #ff8d67; }
+#world-c .c-board-utility { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 7px 14px; border-top: 1px solid #24342e; font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #8a978d; }
+#world-c .c-checkline { display: inline-flex; align-items: center; gap: 5px; }
+#world-c .c-checkline input { accent-color: #ff7448; width: 10px; height: 10px; }
+#world-c .c-utility-count { margin-left: auto; color: #647269; }
+#world-c .c-board .facet-more { color: #ff8d67; font-family: 'IBM Plex Mono', monospace; font-size: 8px; padding-top: 5px; }
+#world-c .c-board-head .filters-title span { color: #ff8d67; }
+#world-c .c-board-grid { display: grid; grid-template-columns: 1.35fr .8fr .9fr .8fr 1fr; }
+#world-c .c-board .facet { padding: 10px 14px; border-top: 0; border-right: 1px solid #24342e; min-width: 0; }
+#world-c .c-board .facet:last-child { border-right: 0; }
+#world-c .c-board .facet-head { margin-bottom: 7px; }
+#world-c .c-board .facet-head label, #world-c .c-board .facet-head .facet-label { font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; font-weight: 400; color: #8a978d; }
+#world-c .c-board .facet-head em { font-size: 8px; }
+#world-c .c-board .checklist { display: flex; flex-wrap: wrap; gap: 3px 10px; margin-top: 2px; }
+#world-c .c-board .check { display: flex; gap: 5px; min-height: 20px; font-size: 10px; color: #c4c9ba; }
+#world-c .c-board .check .box { width: 11px; height: 11px; border-color: #44574d; }
+#world-c .c-board .check-n { display: none; }
+#world-c .c-board .seg { border-color: #34463e; background: #0c1412; }
+#world-c .c-board .seg button { border-right-color: #24342e; color: #8a978d; font-size: 9px; min-height: 25px; }
+#world-c .c-board .seg button.is-on { background: #2b211c; color: #ff8d67; }
+#world-c .c-board .range { height: 14px; }
+#world-c .c-board .range-scale { font-size: 8px; }
+#world-c .c-board .switch { font-size: 9.5px; min-height: 21px; }
+#world-c .c-board .switch input { width: 24px; height: 13px; }
+#world-c .c-board .switch input::after { width: 9px; height: 9px; }
+#world-c .c-board .switch input:checked::after { transform: translateX(11px); }
+#world-c .c-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 14px; border-top: 1px solid #24342e; }
+#world-c .c-board-foot .tiny { font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; color: #8a978d; }
+#world-c .c-board-foot .btn { min-height: 28px; font-family: 'IBM Plex Mono', monospace; font-size: 9px; }
+#world-c .c-layout { display: grid; grid-template-columns: minmax(0, 1fr) 286px; gap: 22px; align-items: start; padding: 18px 0 26px; }
+#world-c .c-results { min-width: 0; }
+#world-c .c-results-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding-bottom: 9px; }
+#world-c .c-results-head h2 { margin: 0; font-family: 'IBM Plex Sans', sans-serif; font-size: 22px; font-weight: 500; letter-spacing: -0.03em; }
+#world-c .c-results-head h2 b { color: #ff8d67; font-weight: inherit; }
+#world-c .c-results-head p { margin: 3px 0 0; font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; color: #8a978d; }
+#world-c .c-results .job { grid-template-columns: 42px minmax(0, 1fr) 60px; padding: 11px 10px; border-bottom-color: #24342e; }
+#world-c .c-results .job:hover { background: #131f1b; }
+#world-c .c-results .job.is-selected { background: #17241f; }
+#world-c .c-results .job-score strong { color: #eee7d7; font-size: 16px; }
+#world-c .c-results .job-title { font-size: 12.5px; }
+#world-c .c-results .job-sub { font-size: 9.5px; color: #8a978d; }
+#world-c .c-results .job-why { font-size: 10.5px; color: #aeb7a9; margin-top: 5px; }
+#world-c .c-results .job-meta { font-size: 8px; color: #647269; margin-top: 5px; }
+#world-c .c-results .job-date { display: block; font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #8a978d; text-align: right; }
+#world-c .c-results .job-market, #world-c .c-results .job-pay { display: none; }
+#world-c .c-results .job-side { display: none; }
+#world-c .c-inspect { border: 1px solid #34463e; background: rgba(17, 29, 25, 0.92); padding: 13px; }
+#world-c .c-inspect-top { display: flex; justify-content: space-between; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #8a978d; }
+#world-c .c-inspect-title { margin: 9px 0 2px; font-family: 'IBM Plex Sans', sans-serif; font-size: 15px; line-height: 1.25; font-weight: 500; color: #eee7d7; }
+#world-c .c-inspect-company { font-size: 10px; color: #aeb7a9; }
+#world-c .c-inspect-score { display: flex; align-items: baseline; gap: 5px; margin: 13px 0 10px; padding-bottom: 11px; border-bottom: 1px solid #24342e; }
+#world-c .c-inspect-score strong { font-family: 'IBM Plex Mono', monospace; font-size: 40px; font-weight: 400; line-height: .8; letter-spacing: -0.08em; color: #ff8d67; }
+#world-c .c-inspect-score span { font-family: 'IBM Plex Mono', monospace; font-size: 9px; color: #8a978d; }
+#world-c .c-axes { display: grid; gap: 7px; }
+#world-c .c-axis { display: grid; grid-template-columns: 58px minmax(0, 1fr) 22px; gap: 7px; align-items: center; font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #8a978d; }
+#world-c .c-axis i { display: block; height: 3px; background: #24342e; }
+#world-c .c-axis i b { display: block; height: 100%; background: #ff7448; }
+#world-c .c-axis em { font-style: normal; text-align: right; color: #c4c9ba; }
+#world-c .c-docs { margin-top: 13px; padding-top: 11px; border-top: 1px solid #24342e; }
+#world-c .c-docs .micro { color: #8a978d; }
+#world-c .c-doc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; color: #c4c9ba; border-bottom: 1px solid #1d2b25; }
+#world-c .c-doc-row:last-child { border-bottom: 0; }
+#world-c .c-doc-row b { font-weight: 400; color: #b7d39b; }
+#world-c .c-inspect .btn { width: 100%; margin-top: 10px; font-family: 'IBM Plex Mono', monospace; font-size: 9px; }
+#world-c .c-foot { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #24342e; padding: 10px 0; font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #647269; }
+#world-c .c-mobile-toggle { display: none; }
+@keyframes c-sweep { from { transform: rotate(0deg); opacity: 1; } to { transform: rotate(360deg); opacity: 0; } }
+
+/* ---------- system notes ---------- */
+.system { max-width: 1440px; margin: 0 auto; padding: 22px 24px 52px; }
+.system-inner { border-top: 1px solid var(--studio-line); padding-top: 16px; }
+.system-top { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; margin-bottom: 14px; }
+.system-top h2 { margin: 0; font-family: 'Fraunces', Georgia, serif; font-size: 22px; font-weight: 500; letter-spacing: -0.025em; }
+.system-top p { margin: 0; font-size: 11px; color: var(--studio-muted); max-width: 420px; text-align: right; }
+.system-grid { display: grid; grid-template-columns: 1.25fr 1fr 1fr 1.15fr; gap: 14px; }
+.spec { border: 1px solid var(--studio-line-soft); background: rgba(244, 240, 231, 0.55); padding: 13px 14px; min-height: 118px; }
+.spec-label { display: block; font-family: 'DM Mono', monospace; font-size: 8.5px; color: var(--studio-muted); margin-bottom: 8px; }
+.spec-aa { font-family: 'Fraunces', Georgia, serif; font-size: 31px; line-height: 1; letter-spacing: -0.04em; margin-bottom: 6px; }
+.spec p { margin: 0; font-size: 10.5px; line-height: 1.45; color: var(--studio-muted); }
+.swatches { display: flex; gap: 4px; margin: 6px 0 9px; }
+.swatches i { width: 20px; height: 24px; display: block; border: 1px solid rgba(0,0,0,.08); }
+.motion-line { height: 16px; margin: 8px 0 9px; position: relative; }
+.motion-line::before { content: ''; position: absolute; left: 0; top: 7px; width: 100%; height: 1px; background: var(--studio-line); }
+.motion-line::after { content: ''; position: absolute; left: 0; top: 4px; width: 7px; height: 7px; background: #a33f2b; animation: motion-dot 2.8s var(--ease) infinite; }
+.system-workspace { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border: 1px solid var(--studio-line-soft); background: rgba(244, 240, 231, 0.55); padding: 12px 14px; }
+.system-workspace p { margin: 0; font-size: 11px; color: var(--studio-muted); line-height: 1.5; }
+.system-workspace strong { font-weight: 600; color: var(--studio-ink); }
+.ws-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.ws-tags span { border: 1px solid var(--studio-line); padding: 3px 6px; font-family: 'DM Mono', monospace; font-size: 8px; color: var(--studio-muted); white-space: nowrap; }
+@keyframes motion-dot { 0%, 12% { transform: translateX(0); } 55%, 100% { transform: translateX(190px); } }
+
+.toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 14px); z-index: 80; background: #1b1a16; color: #f4f0e7; padding: 10px 14px; font-size: 11.5px; opacity: 0; pointer-events: none; transition: transform .24s var(--ease), opacity .24s var(--ease); max-width: calc(100vw - 32px); }
+.toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 1080px) {
+  .studio-hint { display: none; }
+  .system-grid { grid-template-columns: repeat(2, 1fr); }
+  #world-a .a-layout { grid-template-columns: 250px minmax(0, 1fr); gap: 22px; }
+  #world-b .b-body { grid-template-columns: minmax(0, 1fr) 280px; }
+  #world-c .c-board-grid { grid-template-columns: 1.3fr .8fr 1fr 1fr; }
+  #world-c .c-board .facet:nth-child(5) { display: none; }
+}
+
+@media (max-width: 880px) {
+  .intro { padding-top: 26px; align-items: flex-start; }
+  .intro-side { flex-direction: column; align-items: flex-end; gap: 10px; }
+  .intro p { max-width: 520px; }
+  #world-a .a-layout, #world-b .b-body, #world-c .c-layout { grid-template-columns: 1fr; }
+  #world-a .a-filters, #world-b .b-filters { position: static; }
+  #world-b .b-body { display: flex; flex-direction: column; }
+  #world-b .b-filters { order: -1; width: 100%; }
+  #world-b .b-head-note { display: none; }
+  #world-b .b-table-head { display: none; }
+  #world-c .c-layout { padding-top: 14px; }
+  #world-c .c-inspect { margin-top: 4px; }
+  #world-c .c-hero { grid-template-columns: minmax(0, 1fr) 180px; }
+  #world-c .c-dial { width: 170px; height: 170px; }
+  #world-c .c-board-grid { grid-template-columns: 1.3fr .9fr 1fr; }
+  #world-c .c-board .facet:nth-child(4), #world-c .c-board .facet:nth-child(5) { display: none; }
+  .cx-nav { gap: 14px; }
+  .cx-nav a:nth-child(n+4) { display: none; }
+}
+
+@media (max-width: 700px) {
+  .studio-inner { padding: 0 14px; gap: 10px; min-height: 56px; }
+  .studio-brand span { display: none; }
+  .studio-brand b { font-size: 19px; }
+  .studio-tabs { overflow-x: auto; }
+  .studio-tab { min-height: 56px; padding: 0 8px; font-size: 11px; }
+  .studio-tab span { display: none; }
+  .intro { padding: 22px 14px 14px; display: block; }
+  .intro h1 { font-size: 34px; }
+  .intro p { font-size: 13px; }
+  .intro-side { flex-direction: row; align-items: center; justify-content: space-between; margin-top: 16px; }
+  .choose { min-height: 36px; font-size: 11px; }
+  .app-frame { padding: 0 10px; }
+  .app { border-radius: 0 !important; }
+  .cx-top { padding: 0 14px; min-height: 54px; gap: 12px; }
+  .cx-brand { font-size: 20px; gap: 7px; }
+  .sift-mark { width: 18px; height: 18px; }
+  .cx-nav { gap: 12px; font-size: 10.5px; overflow-x: auto; scrollbar-width: none; }
+  .cx-nav::-webkit-scrollbar { display: none; }
+  .cx-nav a { padding: 19px 0 17px; }
+  .cx-nav a:nth-child(n+4) { display: none; }
+  .cx-tools .cx-icon-btn { display: none; }
+  .avatar { width: 27px; height: 27px; font-size: 9px; }
+  .cx-page { padding: 20px 14px 26px; }
+  .cx-title { font-size: 35px; }
+  .cx-sub { font-size: 12.5px; }
+  .cx-mobile-filter { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; }
+  .cx-mobile-filter .btn { min-height: 32px; font-size: 11px; }
+  .cx-mobile-filter .filter-summary { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+  #world-a .a-head { display: block; border-bottom: 0; padding-bottom: 0; }
+  #world-a .a-head-stat { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; padding-top: 12px; border-top: 1px solid #d8cebc; }
+  #world-a .a-stat { flex-direction: row; align-items: center; gap: 8px; text-align: left; }
+  #world-a .a-stat span { max-width: none; }
+  #world-a .a-sieve { height: 29px; }
+  #world-a .a-sieve i { width: 4px; }
+  #world-a .a-sieve i:nth-child(1), #world-a .a-sieve i:nth-child(5) { height: 15px; }
+  #world-a .a-sieve i:nth-child(2), #world-a .a-sieve i:nth-child(4) { height: 21px; }
+  #world-a .a-sieve i:nth-child(3) { height: 29px; }
+  #world-a .a-layout { padding-top: 14px; gap: 18px; }
+  #world-a .a-filters { display: none; }
+  #world-a .a-filters.is-open { display: block; }
+  #world-a .a-mobile-toggle { display: flex; }
+  #world-a .a-results-head { padding-top: 2px; }
+  #world-a .a-results-head h2 { font-size: 22px; }
+  #world-a .a-list .job { grid-template-columns: 45px minmax(0, 1fr) 28px; gap: 9px; padding: 13px 2px; }
+  #world-a .job-score strong { font-size: 17px; }
+  #world-a .job-title { font-size: 13px; }
+  #world-a .job-why { font-size: 10.5px; }
+  #world-a .job-expand { padding: 0 8px 13px 54px; }
+  #world-a .expand-grid { grid-template-columns: 1fr; gap: 12px; }
+  #world-a .a-foot { font-size: 8px; }
+  #world-b .cx-page { padding-top: 22px; }
+  #world-b .b-head { display: block; }
+  #world-b .b-title { font-size: 40px; }
+  #world-b .b-query { margin-top: 18px; padding: 12px 12px 10px; border-radius: 12px; }
+  #world-b .b-sentence { font-size: 19px; gap: 5px 7px; }
+  #world-b .b-query-actions { flex-wrap: wrap; }
+  #world-b .b-query-actions .b-count { width: 100%; }
+  #world-b .b-filter-btn { margin-left: 0; }
+  #world-b .b-run { margin-left: auto; }
+  #world-b .b-body { margin-top: 16px; gap: 12px; }
+  #world-b .b-filters { display: none; }
+  #world-b .b-filters.is-open { display: block; }
+  #world-b .b-mobile-toggle { display: flex; }
+  #world-b .b-results .job { grid-template-columns: 38px minmax(0, 1fr) 38px; gap: 9px; padding: 11px 12px; }
+  #world-b .b-results .job-title { font-size: 12.5px; }
+  #world-b .b-results .job-date { grid-column: 2; text-align: left; margin-top: 3px; }
+  #world-b .b-results .job-market, #world-b .b-results .job-pay { display: none; }
+  #world-b .b-expand { padding: 0 12px 12px 58px; }
+  #world-b .b-expand .expand-grid { grid-template-columns: 1fr; gap: 12px; }
+  #world-b .b-results-head { padding: 13px 12px 10px; }
+  #world-b .b-results-head h2 { font-size: 19px; }
+  #world-c .cx-page { padding: 20px 14px 0; }
+  #world-c .c-hero { grid-template-columns: minmax(0, 1fr) 116px; gap: 12px; align-items: end; }
+  #world-c .c-title { font-size: 35px; }
+  #world-c .c-dial { width: 116px; height: 116px; }
+  #world-c .c-dial-center strong { font-size: 18px; }
+  #world-c .c-dial-center span { font-size: 7px; margin-top: 3px; }
+  #world-c .c-ticker { overflow-x: auto; }
+  #world-c .c-ticker-item { padding: 8px 9px; }
+  #world-c .c-board { margin-top: 14px; }
+  #world-c .c-board.is-closed { display: none; }
+  #world-c .c-board-grid { grid-template-columns: 1fr 1fr; }
+  #world-c .c-board .facet { padding: 9px 10px; border-right: 0; border-top: 1px solid #24342e; }
+  #world-c .c-board .facet:nth-child(1) { grid-column: 1 / -1; border-top: 0; }
+  #world-c .c-board .facet:nth-child(2) { grid-column: 1; border-top: 0; border-right: 1px solid #24342e; }
+  #world-c .c-board .facet:nth-child(3) { grid-column: 2; border-top: 0; }
+  #world-c .c-board .facet:nth-child(4) { grid-column: 1; }
+  #world-c .c-board .facet:nth-child(5) { grid-column: 2; }
+  #world-c .c-board .facet:nth-child(4), #world-c .c-board .facet:nth-child(5) { display: block; }
+  #world-c .c-board-head { padding: 9px 10px; }
+  #world-c .c-board-search { display: block; padding: 8px 10px; }
+  #world-c .c-search { padding-bottom: 7px; border-bottom: 1px solid #1d2b25; }
+  #world-c .c-source-inline { padding-top: 7px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  #world-c .c-source-inline::-webkit-scrollbar { display: none; }
+  #world-c .c-board-utility { padding: 7px 10px; gap: 9px; font-size: 7.5px; }
+  #world-c .c-utility-count { width: 100%; margin-left: 0; }
+  #world-c .c-board-foot { padding: 8px 10px; }
+  #world-c .c-mobile-toggle { display: flex; margin-top: 12px; }
+  #world-c .c-layout { padding: 12px 0 20px; }
+  #world-c .c-results .job { grid-template-columns: 38px minmax(0, 1fr) 38px; padding: 10px 2px; }
+  #world-c .c-results .job-title { font-size: 12px; }
+  #world-c .c-results .job-why { font-size: 10px; }
+  #world-c .c-inspect { padding: 12px; }
+  .system { padding: 18px 14px 40px; }
+  .system-top { display: block; }
+  .system-top p { text-align: left; margin-top: 6px; }
+  .system-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .spec { min-height: auto; padding: 11px; }
+  .system-workspace { display: block; }
+  .ws-tags { justify-content: flex-start; margin-top: 8px; }
+}
+
+@media (max-width: 420px) {
+  .studio-tab { padding: 0 6px; gap: 4px; }
+  .studio-tab b { display: none; }
+  .intro h1 { font-size: 30px; }
+  .cx-title { font-size: 32px; }
+  #world-b .b-title { font-size: 36px; }
+  #world-c .c-hero { grid-template-columns: 1fr; }
+  #world-c .c-dial { display: none; }
+  .system-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}
+
+</style>
+</head>
+<body>
+<a class='skip' href='#main'>Skip to the directions</a>
+<header class='studio'>
+  <div class='studio-inner'>
+    <div class='studio-brand'><b>Sift</b><span>Design directions · 27 Nov 2026</span></div>
+    <nav class='studio-tabs' aria-label='Design directions'>
+      <button class='studio-tab' data-world='a' aria-selected='true'><b>01</b><span>The Ledger</span></button>
+      <button class='studio-tab' data-world='b' aria-selected='false'><b>02</b><span>Query Desk</span></button>
+      <button class='studio-tab' data-world='c' aria-selected='false'><b>03</b><span>Signal</span></button>
+    </nav>
+    <div class='studio-hint'>Three structures, not colorways</div>
+  </div>
+</header>
+
+<svg class='sr' aria-hidden='true'>
+  <symbol id='i-search' viewBox='0 0 16 16'><circle cx='6.8' cy='6.8' r='4.4'/><path d='M10.2 10.2 14 14'/></symbol>
+  <symbol id='i-filter' viewBox='0 0 16 16'><path d='M2 4h12M4 8h8M6.5 12h3'/></symbol>
+  <symbol id='i-chev' viewBox='0 0 16 16'><path d='m4 6 4 4 4-4'/></symbol>
+  <symbol id='i-arrow' viewBox='0 0 16 16'><path d='M3 8h10M9 4l4 4-4 4'/></symbol>
+  <symbol id='i-up-right' viewBox='0 0 16 16'><path d='M5 11 11 5M6 5h5v5'/></symbol>
+  <symbol id='i-bookmark' viewBox='0 0 16 16'><path d='M4 2.5h8v11l-4-2.8-4 2.8z'/></symbol>
+  <symbol id='i-clock' viewBox='0 0 16 16'><circle cx='8' cy='8' r='5.8'/><path d='M8 4.8V8l2.2 1.4'/></symbol>
+  <symbol id='i-pin' viewBox='0 0 16 16'><path d='M8 14s4.4-4.2 4.4-7.4A4.4 4.4 0 0 0 3.6 6.6C3.6 9.8 8 14 8 14Z'/><circle cx='8' cy='6.6' r='1.4'/></symbol>
+  <symbol id='i-globe' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6'/><path d='M2 8h12M8 2c2.1 2 2.1 10 0 12M8 2c-2.1 2-2.1 10 0 12'/></symbol>
+  <symbol id='i-grid' viewBox='0 0 16 16'><rect x='2.5' y='2.5' width='4' height='4'/><rect x='9.5' y='2.5' width='4' height='4'/><rect x='2.5' y='9.5' width='4' height='4'/><rect x='9.5' y='9.5' width='4' height='4'/></symbol>
+  <symbol id='i-x' viewBox='0 0 16 16'><path d='m4 4 8 8M12 4l-8 8'/></symbol>
+  <symbol id='i-check' viewBox='0 0 16 16'><path d='m3 8.5 3.2 3L13 4.5'/></symbol>
+  <symbol id='i-plus' viewBox='0 0 16 16'><path d='M8 3v10M3 8h10'/></symbol>
+  <symbol id='i-brief' viewBox='0 0 16 16'><rect x='2' y='5' width='12' height='8' rx='1'/><path d='M6 5V3.5h4V5M2 8h12'/></symbol>
+  <symbol id='i-file' viewBox='0 0 16 16'><path d='M4 2h5l3 3v9H4zM9 2v3h3'/><path d='M6 9h4M6 11.5h3'/></symbol>
+  <symbol id='i-scan' viewBox='0 0 16 16'><path d='M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3'/><circle cx='8' cy='8' r='2'/></symbol>
+</svg>
+
+<main id='main'>
+
+<!-- ================= DIRECTION A ================= -->
+<section class='world' id='world-a' data-world='a'>
+  <div class='intro'>
+    <div class='intro-copy'>
+      <div class='eyebrow'>Direction 01 · the archive</div>
+      <h1>The Ledger</h1>
+      <p>A working index, not a pile. The filters live in the margin like catalog notes, every count is visible, and a posting reads like a record with its reasons attached.</p>
+    </div>
+    <div class='intro-side'>
+      <button class='choose' data-choose='a'><svg class='icon' aria-hidden='true'><use href='#i-check'/></svg><span>Choose the Ledger</span></button>
+    </div>
+  </div>
+  <div class='app-frame'>
+    <div class='app cx-app'>
+      <header class='cx-top'>
+        <a class='cx-brand' href='#' aria-label='Sift home'><span class='sift-mark' aria-hidden='true'><i></i><i></i><i></i><i></i><i></i></span><span>Sift</span></a>
+        <nav class='cx-nav' aria-label='Primary'>
+          <a href='#'>Today</a><a class='is-on' href='#'>Feed</a><a href='#'>Pipeline</a><a href='#'>Sources</a><a href='#'>Insights</a>
+        </nav>
+        <div class='cx-tools'>
+          <button class='cx-icon-btn' aria-label='Search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg></button>
+          <span class='avatar' aria-label='Jordan Doe'>JD</span>
+        </div>
+      </header>
+      <div class='cx-page'>
+        <div class='a-head'>
+          <div>
+            <div class='cx-kicker'>Friday, 27 November · Berlin</div>
+            <h1 class='cx-title a-title'>Eleven roles worth a closer read.</h1>
+          </div>
+          <div class='a-head-stat'>
+            <div class='a-sieve' aria-hidden='true'><i></i><i></i><i></i><i></i><i></i></div>
+            <div class='a-stat'><strong>14,471</strong><span>postings indexed<br>across 57 markets</span></div>
+          </div>
+        </div>
+        <div class='cx-mobile-filter a-mobile-toggle'>
+          <span class='filter-summary'>4 active · 11 matches</span>
+          <button class='btn' data-toggle='a-filters' aria-expanded='true' aria-controls='a-filters'><svg class='icon' aria-hidden='true'><use href='#i-filter'/></svg><span class='toggle-label'>Hide filters</span></button>
+        </div>
+        <div class='a-layout'>
+          <aside class='filters a-filters is-open' id='a-filters' aria-label='Filter the index'>
+            <div class='filters-head'>
+              <div class='filters-title'>Filter the index<span>4 active</span></div>
+              <button class='f-link'>Reset</button>
+            </div>
+            <label class='f-search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg><input placeholder='Title, company, skill' aria-label='Search postings'><kbd>/</kbd></label>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Market</span><em>57</em></div>
+              <label class='mini-search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg><input placeholder='Find a country' aria-label='Find a country'></label>
+              <div class='checklist'>
+                <label class='check'><input type='checkbox' checked><span class='box'></span><span>Germany</span><span class='check-n'>1,440</span></label>
+                <label class='check'><input type='checkbox' checked><span class='box'></span><span>Netherlands</span><span class='check-n'>323</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>United Kingdom</span><span class='check-n'>1,062</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>France</span><span class='check-n'>477</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>Sweden</span><span class='check-n'>950</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>United States</span><span class='check-n'>5,046</span></label>
+              </div>
+              <button class='facet-more'>All 57 markets <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></button>
+            </div>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Location</span><em>any</em></div>
+              <label class='mini-search'><svg class='icon' aria-hidden='true'><use href='#i-pin'/></svg><input placeholder='City or region' aria-label='Filter by city or region'></label>
+            </div>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Work mode</span><em>any</em></div>
+              <div class='seg' role='group' aria-label='Work mode'><button class='is-on'>Any</button><button>Remote</button><button>On-site</button></div>
+            </div>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Level</span><em>1</em></div>
+              <div class='seg' role='group' aria-label='Level'><button>Mid</button><button class='is-on'>Senior</button><button>Staff</button><button>Lead</button></div>
+            </div>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Pay floor</span><em>€65k</em></div>
+              <input class='range' type='range' min='0' max='120' value='65' aria-label='Minimum pay in thousands of euros'>
+              <div class='range-scale'><span>€0</span><span>€60k</span><span>€120k</span></div>
+              <label class='switch' style='margin-top:8px'><span>Only roles with published pay</span><input type='checkbox'></label>
+            </div>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Posted</span><em>1</em></div>
+              <div class='seg' role='group' aria-label='Posted'><button>24h</button><button class='is-on'>7d</button><button>30d</button><button>Any</button></div>
+            </div>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Source</span><em>all</em></div>
+              <div class='checklist'>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>Greenhouse</span><span class='check-n'>5,150</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>Ashby</span><span class='check-n'>1,875</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>Lever</span><span class='check-n'>324</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>SmartRecruiters</span><span class='check-n'>2,063</span></label>
+              </div>
+            </div>
+            <div class='facet'>
+              <label class='switch'><span>Hide postings older than 60 days</span><input type='checkbox' checked></label>
+              <label class='switch'><span>Hide dismissed postings</span><input type='checkbox' checked></label>
+              <label class='switch'><span>Only roles scoring 60+</span><input type='checkbox' checked></label>
+            </div>
+            <button class='btn btn-primary f-apply'>Show 11 matches</button>
+            <div class='filters-foot'><span>57 markets · 38 boards</span><button class='f-link'>Clear all</button></div>
+          </aside>
+          <section class='a-results' aria-label='Matching postings'>
+            <div class='a-results-head'>
+              <div><h2><b>11</b> matches</h2><p>Sifted from 14,471 postings · sorted by fit</p></div>
+              <div class='a-sort'>Sort <button>Best fit <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button></div>
+            </div>
+            <div class='a-active'>
+              <div class='chips'><span class='chip'>Germany <button aria-label='Remove Germany'><svg class='icon' aria-hidden='true'><use href='#i-x'/></svg></button></span><span class='chip'>Netherlands <button aria-label='Remove Netherlands'><svg class='icon' aria-hidden='true'><use href='#i-x'/></svg></button></span><span class='chip'>Senior <button aria-label='Remove Senior'><svg class='icon' aria-hidden='true'><use href='#i-x'/></svg></button></span><span class='chip'>Last 7 days <button aria-label='Remove Last 7 days'><svg class='icon' aria-hidden='true'><use href='#i-x'/></svg></button></span></div>
+              <button class='text-btn'>Clear all</button>
+            </div>
+            <div class='job-list a-list'>
+              <article class='job is-selected' tabindex='0'>
+                <div class='job-score'><strong>88</strong><span class='slots' aria-label='88 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i class='on'></i><i></i></span></div>
+                <div class='job-main'>
+                  <div class='job-top'><h3 class='job-title'>Senior Backend Engineer (Go), Storage Platform</h3><span class='tag-new'>New</span></div>
+                  <div class='job-sub'><span class='company'>Wolt</span><span class='dot'></span><span>Berlin, Germany</span><span class='dot'></span><span>Senior</span></div>
+                  <p class='job-why'>Go, storage and distributed systems are evidenced in your CV. Kubernetes at scale is the one gap worth reading for.</p>
+                  <div class='job-meta'><span><svg class='icon' aria-hidden='true'><use href='#i-clock'/></svg>2 days ago</span><span class='sep'></span><span>Arbeitnow</span><span class='sep'></span><span>€70–90k</span></div>
+                  <div class='job-market'>Berlin, Germany</div><div class='job-pay'>€70–90k</div><div class='job-date'>2d</div>
+                </div>
+                <div class='job-side'><button class='job-save' aria-label='Save Wolt role'><svg class='icon' aria-hidden='true'><use href='#i-bookmark'/></svg></button></div>
+              </article>
+              <div class='job-expand'>
+                <div class='expand-grid'>
+                  <div><span class='micro'>Why this is here</span><p>Five years of Go, event-driven storage and payment systems in your CV. The scorer found evidence for 8 of 11 requirements.</p></div>
+                  <div><span class='micro'>Read before applying</span><p>No Kubernetes ownership shown. The posting asks for it twice; frame the migration work without overclaiming.</p></div>
+                  <div class='expand-cta'><span class='micro'>Application workspace</span><div class='doc-chips'><span class='doc-chip'><i class='dot-ok'></i>CV v3</span><span class='doc-chip'>Letter v1</span><span class='doc-chip'>ATS 92</span></div><a class='btn btn-primary btn-sm' href='#'>Open workspace <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></a></div>
+                </div>
+              </div>
+              <article class='job' tabindex='0'>
+                <div class='job-score'><strong>74</strong><span class='slots' aria-label='74 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Senior Software Engineer — Backend</h3></div><div class='job-sub'><span class='company'>Databricks</span><span class='dot'></span><span>Berlin, Germany</span><span class='dot'></span><span>Senior</span></div><p class='job-why'>Strong backend overlap. Spark is not in your CV; the role is explicit about it.</p><div class='job-meta'><span>4 days ago</span><span class='sep'></span><span>Greenhouse</span><span class='sep'></span><span>Pay not published</span></div><div class='job-market'>Berlin, Germany</div><div class='job-pay'>Not published</div><div class='job-date'>4d</div></div>
+                <div class='job-side'><button class='job-save' aria-label='Save Databricks role'><svg class='icon' aria-hidden='true'><use href='#i-bookmark'/></svg></button></div>
+              </article>
+              <article class='job' tabindex='0'>
+                <div class='job-score'><strong>69</strong><span class='slots' aria-label='69 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Engineering Manager, Fraud Prevention</h3></div><div class='job-sub'><span class='company'>Vinted</span><span class='dot'></span><span>Amsterdam, Netherlands</span><span class='dot'></span><span>Senior</span></div><p class='job-why'>Your payments background fits. The management scope is a real step beyond your current title.</p><div class='job-meta'><span>1 day ago</span><span class='sep'></span><span>Arbeitnow</span><span class='sep'></span><span>Pay not published</span></div><div class='job-market'>Amsterdam, Netherlands</div><div class='job-pay'>Not published</div><div class='job-date'>1d</div></div>
+                <div class='job-side'><button class='job-save' aria-label='Save Vinted role'><svg class='icon' aria-hidden='true'><use href='#i-bookmark'/></svg></button></div>
+              </article>
+              <article class='job' tabindex='0'>
+                <div class='job-score'><strong>63</strong><span class='slots' aria-label='63 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Software Engineer, Core Technology</h3></div><div class='job-sub'><span class='company'>Stripe</span><span class='dot'></span><span>South San Francisco, US</span><span class='dot'></span><span>Mid</span></div><p class='job-why'>Interesting platform work, but the location gate fails unless the role is confirmed remote.</p><div class='job-meta'><span>6 days ago</span><span class='sep'></span><span>Greenhouse</span><span class='sep'></span><span>$160–220k</span></div><div class='job-market'>South San Francisco, US</div><div class='job-pay'>$160–220k</div><div class='job-date'>6d</div></div>
+                <div class='job-side'><button class='job-save' aria-label='Save Stripe role'><svg class='icon' aria-hidden='true'><use href='#i-bookmark'/></svg></button></div>
+              </article>
+            </div>
+            <div class='a-foot'><span>Showing 4 of 11 · <kbd>j</kbd><kbd>k</kbd> move · <kbd>s</kbd> save</span><button class='text-btn'>Load 7 more</button></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+  <section class='system'>
+    <div class='system-inner'>
+      <div class='system-top'><h2>Direction 01 — the craft</h2><p>A card catalog for a job search: marginal counts, hairline rules, one brutal stamp of an accent.</p></div>
+      <div class='system-grid'>
+        <div class='spec'><span class='spec-label'>TYPE</span><div class='spec-aa'>Aa</div><p>Fraunces for the record headings, Instrument Sans for every control, DM Mono for numbers and counts.</p></div>
+        <div class='spec'><span class='spec-label'>PALETTE</span><div class='swatches'><i style='background:#f4efe3'></i><i style='background:#2f4b3b'></i><i style='background:#a33f2b'></i><i style='background:#d8cebc'></i></div><p>Paper, moss, a rust stamp. No shadows; the line and the margin do the work.</p></div>
+        <div class='spec'><span class='spec-label'>MOTION</span><div class='motion-line'></div><p>Rows settle in a short stagger; the sieve ticks fill on load. No looping motion.</p></div>
+        <div class='spec'><span class='spec-label'>SIGNATURE</span><p style='margin-top:6px;font-size:13px;color:#1b1a16'>Five sieve slots + marginal counts. The product’s scoring model is the graphic, not decoration.</p></div>
+      </div>
+      <div class='system-workspace'><p><strong>The application workspace keeps the ledger language.</strong> CV, letter, answers and timeline read as one file with version stamps.</p><div class='ws-tags'><span>CV v3</span><span>Letter v1</span><span>Answers 4</span><span>Timeline</span></div></div>
+    </div>
+  </section>
+</section>
+
+<!-- ================= DIRECTION B ================= -->
+<section class='world' id='world-b' data-world='b' hidden>
+  <div class='intro'>
+    <div class='intro-copy'>
+      <div class='eyebrow'>Direction 02 · the workbench</div>
+      <h1>Query Desk</h1>
+      <p>Filters that read like a sentence, not a form. Each clause is visible, editable and removable; the result table keeps the reasoning in the row and the workspace one click away.</p>
+    </div>
+    <div class='intro-side'>
+      <button class='choose' data-choose='b'><svg class='icon' aria-hidden='true'><use href='#i-check'/></svg><span>Choose Query Desk</span></button>
+    </div>
+  </div>
+  <div class='app-frame'>
+    <div class='app cx-app'>
+      <header class='cx-top'>
+        <a class='cx-brand' href='#' aria-label='Sift home'><span class='sift-mark' aria-hidden='true'><i></i><i></i><i></i><i></i><i></i></span><span>sift</span><span class='brand-dot' aria-hidden='true'></span></a>
+        <nav class='cx-nav' aria-label='Primary'>
+          <a href='#'>Today</a><a class='is-on' href='#'>Feed</a><a href='#'>Pipeline</a><a href='#'>Sources</a><a href='#'>Insights</a>
+        </nav>
+        <div class='cx-tools'>
+          <button class='cx-icon-btn' aria-label='Command search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg></button>
+          <span class='avatar' aria-label='Jordan Doe'>JD</span>
+        </div>
+      </header>
+      <div class='cx-page'>
+        <div class='b-head'>
+          <div>
+            <div class='cx-kicker'>Feed · 14,471 postings indexed</div>
+            <h1 class='cx-title b-title'>Make the index<br><em>answer you.</em></h1>
+            <p class='cx-sub'>Write the search as a sentence. Open a clause to change it; the table updates underneath without hiding the logic.</p>
+          </div>
+          <div class='b-head-note'>Each control is a clause. Nothing is buried behind a gear icon.</div>
+        </div>
+        <div class='b-query'>
+          <div class='b-query-top'><span class='b-query-label'>Your query</span><span class='b-query-live'><i></i> live · 11 matches</span></div>
+          <div class='b-sentence' aria-label='Current search query'>
+            <span class='word'>Find</span><button class='b-token'>senior backend <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button>
+            <span class='word'>roles in</span><button class='b-token'>Germany + Netherlands <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button>
+            <span class='word'>that are</span><button class='b-token'>remote <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button>
+            <span class='word'>paying</span><button class='b-token'>€65k+ <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button>
+            <span class='word'>posted</span><button class='b-token'>this week <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button>
+          </div>
+          <div class='b-query-actions'><span class='b-count'><b>11</b> matches · 14,471 indexed</span><button class='btn b-filter-btn' data-toggle='b-filters' aria-expanded='true' aria-controls='b-filters'><svg class='icon' aria-hidden='true'><use href='#i-filter'/></svg><span class='toggle-label'>Filters</span><span aria-hidden='true'>4</span></button><button class='btn b-run'>Run query <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></button></div>
+        </div>
+        <div class='b-body'>
+          <section class='b-results' aria-label='Matching postings'>
+            <div class='b-results-head'><div><h2><b>11</b> matches</h2><p>Best fit first · 57 markets</p></div><button class='btn btn-sm'>Best fit <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button></div>
+            <div class='b-table-head'><span>Fit</span><span>Role</span><span>Market</span><span>Pay</span><span>Posted</span></div>
+            <article class='job is-selected' tabindex='0'>
+              <div class='job-score'><div class='b-score-ring' style='--score:88'><strong>88</strong></div></div>
+              <div class='job-main'><div class='job-top'><h3 class='job-title'>Senior Backend Engineer (Go), Storage Platform</h3><span class='tag-new'>New</span></div><div class='job-sub'><span class='company'>Wolt</span><span class='dot'></span><span>Berlin, Germany</span><span class='dot'></span><span>Senior</span></div></div>
+              <div class='job-market'>Berlin, DE</div><div class='job-pay'>€70–90k</div><div class='job-date'>2d</div>
+            </article>
+            <div class='job-expand b-expand'>
+              <div class='expand-grid'><div><span class='micro'>Why this is here</span><p>Five years of Go, storage and payments. 8 of 11 requirements evidenced; the scorer kept the receipts.</p></div><div><span class='micro'>Read before applying</span><p>Kubernetes ownership is not in your CV. The posting asks for it twice.</p></div><div class='expand-cta'><span class='micro'>Application workspace</span><div class='doc-chips'><span class='doc-chip'><i class='dot-ok'></i>CV v3</span><span class='doc-chip'>Letter v1</span><span class='doc-chip'>ATS 92</span></div><a class='btn btn-primary btn-sm' href='#'>Open workspace <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></a></div></div>
+            </div>
+            <article class='job' tabindex='0'>
+              <div class='job-score'><div class='b-score-ring' style='--score:74'><strong>74</strong></div></div>
+              <div class='job-main'><div class='job-top'><h3 class='job-title'>Senior Software Engineer — Backend</h3></div><div class='job-sub'><span class='company'>Databricks</span><span class='dot'></span><span>Berlin, Germany</span></div></div>
+              <div class='job-market'>Berlin, DE</div><div class='job-pay'>Not published</div><div class='job-date'>4d</div>
+            </article>
+            <article class='job' tabindex='0'>
+              <div class='job-score'><div class='b-score-ring' style='--score:69'><strong>69</strong></div></div>
+              <div class='job-main'><div class='job-top'><h3 class='job-title'>Engineering Manager, Fraud Prevention</h3></div><div class='job-sub'><span class='company'>Vinted</span><span class='dot'></span><span>Amsterdam, Netherlands</span></div></div>
+              <div class='job-market'>Amsterdam, NL</div><div class='job-pay'>Not published</div><div class='job-date'>1d</div>
+            </article>
+            <article class='job' tabindex='0'>
+              <div class='job-score'><div class='b-score-ring' style='--score:63'><strong>63</strong></div></div>
+              <div class='job-main'><div class='job-top'><h3 class='job-title'>Software Engineer, Core Technology</h3></div><div class='job-sub'><span class='company'>Stripe</span><span class='dot'></span><span>South San Francisco, US</span></div></div>
+              <div class='job-market'>South SF, US</div><div class='job-pay'>$160–220k</div><div class='job-date'>6d</div>
+            </article>
+            <div class='b-foot'><span>Showing 4 of 11</span><button class='text-btn'>Load more <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></button></div>
+          </section>
+          <aside class='filters b-filters is-open' id='b-filters' aria-label='Narrow the query'>
+            <div class='filters-head'><div class='filters-title'>Narrow the query<span>4 active</span></div><button class='f-link'>Reset</button></div>
+            <label class='f-search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg><input placeholder='Add a skill, title or company' aria-label='Add a search term'><kbd>/</kbd></label>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Market</span><em>57</em></div>
+              <label class='mini-search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg><input placeholder='Find a country' aria-label='Find a country'></label>
+              <div class='checklist'>
+                <label class='check'><input type='checkbox' checked><span class='box'></span><span>Germany</span><span class='check-n'>1,440</span></label>
+                <label class='check'><input type='checkbox' checked><span class='box'></span><span>Netherlands</span><span class='check-n'>323</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>France</span><span class='check-n'>477</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>United Kingdom</span><span class='check-n'>1,062</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>United States</span><span class='check-n'>5,046</span></label>
+              </div>
+              <button class='facet-more'>Browse all 57 <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></button>
+            </div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Location</span><em>any</em></div><label class='mini-search'><svg class='icon' aria-hidden='true'><use href='#i-pin'/></svg><input placeholder='City or region' aria-label='Filter by city or region'></label></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Work mode</span><em>1</em></div><div class='seg' role='group' aria-label='Work mode'><button>Any</button><button class='is-on'>Remote</button><button>On-site</button></div></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Level</span><em>1</em></div><div class='seg' role='group' aria-label='Level'><button>Mid</button><button class='is-on'>Senior</button><button>Staff</button><button>Lead</button></div></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Pay floor</span><em class='b-pay-value'>€65k</em></div><input class='range' type='range' min='0' max='120' value='65' aria-label='Minimum pay'><div class='range-scale'><span>€0</span><span>€60k</span><span>€120k</span></div><label class='switch' style='margin-top:8px'><span>Only published pay</span><input type='checkbox'></label></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Posted</span><em>1</em></div><div class='seg' role='group' aria-label='Posted'><button>24h</button><button class='is-on'>7d</button><button>30d</button><button>Any</button></div></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Sources</span><em>all</em></div><div class='checklist'><label class='check'><input type='checkbox'><span class='box'></span><span>Greenhouse</span><span class='check-n'>5,150</span></label><label class='check'><input type='checkbox'><span class='box'></span><span>Ashby</span><span class='check-n'>1,875</span></label><label class='check'><input type='checkbox'><span class='box'></span><span>Lever</span><span class='check-n'>324</span></label></div></div>
+            <div class='facet'><label class='switch'><span>Hide stale postings</span><input type='checkbox' checked></label><label class='switch'><span>Hide dismissed</span><input type='checkbox' checked></label><label class='switch'><span>Only roles scoring 60+</span><input type='checkbox' checked></label></div>
+            <button class='btn f-apply'>Show 11 matches</button>
+            <div class='filters-foot'><span>Updates as you type</span><button class='f-link'>Clear all</button></div>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </div>
+  <section class='system'>
+    <div class='system-inner'>
+      <div class='system-top'><h2>Direction 02 — the craft</h2><p>A search desk with the logic on the surface: bold clauses, a quiet table, one acid confirmation.</p></div>
+      <div class='system-grid'>
+        <div class='spec'><span class='spec-label'>TYPE</span><div class='spec-aa' style='font-family:Bricolage Grotesque,Instrument Sans,sans-serif;font-weight:700'>Aa</div><p>Bricolage Grotesque for the query voice, Instrument Sans for controls, DM Mono for the counts.</p></div>
+        <div class='spec'><span class='spec-label'>PALETTE</span><div class='swatches'><i style='background:#f4f6f1'></i><i style='background:#2547ff'></i><i style='background:#d9ef67'></i><i style='background:#dce2da'></i></div><p>Porcelain, cobalt, acid; coral reserved for friction, never for decoration.</p></div>
+        <div class='spec'><span class='spec-label'>MOTION</span><div class='motion-line' style='--studio-line:#c6cfc5'></div><p>The query reflows instantly; the drawer slides 220ms; score rings draw once.</p></div>
+        <div class='spec'><span class='spec-label'>SIGNATURE</span><p style='margin-top:6px;font-size:13px;color:#1b1a16'>The editable sentence. Every filter is a word in the query, not a mystery in a panel.</p></div>
+      </div>
+      <div class='system-workspace'><p><strong>The application workspace inherits the query clarity.</strong> The same row opens a CV, letter and answer set with their state visible.</p><div class='ws-tags'><span>CV v3</span><span>Letter v1</span><span>ATS 92</span><span>Draft</span></div></div>
+    </div>
+  </section>
+</section>
+
+<!-- ================= DIRECTION C ================= -->
+<section class='world' id='world-c' data-world='c' hidden>
+  <div class='intro'>
+    <div class='intro-copy'>
+      <div class='eyebrow'>Direction 03 · the instrument</div>
+      <h1>Signal</h1>
+      <p>A survey board for the market. Coverage is a dial, filters are a control strip, and the selected posting exposes the evidence and the application state at a glance.</p>
+    </div>
+    <div class='intro-side'>
+      <button class='choose' data-choose='c'><svg class='icon' aria-hidden='true'><use href='#i-check'/></svg><span>Choose Signal</span></button>
+    </div>
+  </div>
+  <div class='app-frame'>
+    <div class='app cx-app'>
+      <header class='cx-top'>
+        <a class='cx-brand' href='#' aria-label='Sift home'><span class='sift-mark' aria-hidden='true'><i></i><i></i><i></i><i></i><i></i></span><span>sift</span></a>
+        <nav class='cx-nav' aria-label='Primary'><a href='#'>Today</a><a class='is-on' href='#'>Feed</a><a href='#'>Pipeline</a><a href='#'>Sources</a><a href='#'>Insights</a></nav>
+        <div class='cx-tools'><span class='c-status'><i></i> index current · 12 min</span><span class='avatar' aria-label='Jordan Doe'>JD</span></div>
+      </header>
+      <div class='cx-page'>
+        <div class='c-hero'>
+          <div><div class='cx-kicker'>Friday, 27 November · 14:31 · Berlin</div><h1 class='cx-title c-title'>Today’s survey.</h1><p class='cx-sub'>14,471 postings across 57 markets. 11 survive your filters; one is a strong fit and two are worth a second look.</p></div>
+          <div class='c-dial' aria-label='57 markets indexed, 14,471 postings'>
+            <svg viewBox='0 0 240 240' aria-hidden='true'>
+              <circle cx='120' cy='120' r='92' fill='none' stroke='#24342e' stroke-width='1'/>
+              <circle cx='120' cy='120' r='66' fill='none' stroke='#24342e' stroke-width='1' stroke-dasharray='1 5'/>
+              <circle cx='120' cy='120' r='103' fill='none' stroke='#1d2b25' stroke-width='1'/>
+              <g id='cTicks'></g>
+              <line class='sweep' x1='120' y1='120' x2='120' y2='22' stroke='#ff7448' stroke-width='1'/>
+              <circle cx='120' cy='120' r='2.5' fill='#ff7448'/>
+            </svg>
+            <div class='c-dial-center'><strong>14,471</strong><span>postings / 57 markets</span></div>
+          </div>
+        </div>
+        <div class='c-ticker' aria-label='Market coverage'><span class='c-ticker-item'><b>US</b> 5,046</span><span class='c-ticker-item is-on'><b>DE</b> 1,440</span><span class='c-ticker-item'><b>GB</b> 1,062</span><span class='c-ticker-item'><b>SE</b> 950</span><span class='c-ticker-item'><b>FR</b> 477</span><span class='c-ticker-item is-on'><b>NL</b> 323</span><span class='c-ticker-item'><b>CA</b> 475</span><span class='c-ticker-item'><b>57</b> markets</span></div>
+        <div class='cx-mobile-filter c-mobile-toggle'><span class='filter-summary'>4 active · 11 matches</span><button class='btn' data-toggle='c-board' aria-expanded='true' aria-controls='c-board'><svg class='icon' aria-hidden='true'><use href='#i-filter'/></svg><span class='toggle-label'>Hide filters</span></button></div>
+        <div class='c-board' id='c-board'>
+          <div class='c-board-head'><div class='filters-title'>Survey controls <span>4 active</span></div><button class='f-link'>Reset</button></div>
+          <div class='c-board-search'>
+            <label class='c-search'><svg class='icon' aria-hidden='true'><use href='#i-search'/></svg><input placeholder='Search titles, companies, skills' aria-label='Search postings'><kbd>/</kbd></label>
+            <div class='c-source-inline'><span>Sources</span><button>Greenhouse 5,150</button><button>Ashby 1,875</button><button>Lever 324</button><button>All 38</button></div>
+          </div>
+          <div class='c-board-grid'>
+            <div class='facet'>
+              <div class='facet-head'><span class='facet-label'>Market</span><em>2</em></div>
+              <div class='checklist'>
+                <label class='check'><input type='checkbox' checked><span class='box'></span><span>Germany</span><span class='check-n'>1,440</span></label>
+                <label class='check'><input type='checkbox' checked><span class='box'></span><span>Netherlands</span><span class='check-n'>323</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>France</span><span class='check-n'>477</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>United Kingdom</span><span class='check-n'>1,062</span></label>
+                <label class='check'><input type='checkbox'><span class='box'></span><span>United States</span><span class='check-n'>5,046</span></label>
+              </div>
+              <button class='facet-more'>All 57 markets <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></button>
+              <label class='mini-search' style='margin-top:7px'><svg class='icon' aria-hidden='true'><use href='#i-pin'/></svg><input placeholder='City or region' aria-label='Filter by city or region'></label>
+            </div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Mode</span><em>any</em></div><div class='seg' role='group' aria-label='Work mode'><button class='is-on'>Any</button><button>Remote</button><button>On-site</button></div></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Level</span><em>1</em></div><div class='seg' role='group' aria-label='Level'><button>Mid</button><button class='is-on'>Senior</button><button>Staff</button></div></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Pay floor</span><em>€65k</em></div><input class='range' type='range' min='0' max='120' value='65' aria-label='Minimum pay'><div class='range-scale'><span>€0</span><span>€60k</span><span>€120k</span></div></div>
+            <div class='facet'><div class='facet-head'><span class='facet-label'>Posted</span><em>7d</em></div><div class='seg' role='group' aria-label='Posted'><button>24h</button><button class='is-on'>7d</button><button>30d</button></div><label class='switch' style='margin-top:7px'><span>Fresh only</span><input type='checkbox' checked></label></div>
+          </div>
+          <div class='c-board-utility'><span>Hide</span><label class='c-checkline'><input type='checkbox' checked> stale 60d+</label><label class='c-checkline'><input type='checkbox' checked> dismissed</label><label class='c-checkline'><input type='checkbox' checked> fit &lt; 60</label><span class='c-utility-count'>38 boards · 14,471 postings</span></div>
+          <div class='c-board-foot'><span>11 matches · 57 markets · filters update live</span><button class='btn btn-primary'>Apply survey <svg class='icon' aria-hidden='true'><use href='#i-arrow'/></svg></button></div>
+        </div>
+        <div class='c-layout'>
+          <section class='c-results' aria-label='Matching postings'>
+            <div class='c-results-head'><div><h2><b>11</b> matches</h2><p>Best fit first · 57 markets · updated 12 min ago</p></div><button class='btn btn-sm'>Best fit <svg class='icon' aria-hidden='true'><use href='#i-chev'/></svg></button></div>
+            <div class='job-list c-list'>
+              <article class='job is-selected' tabindex='0'>
+                <div class='job-score'><strong>88</strong><span class='slots' aria-label='88 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i class='on'></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Senior Backend Engineer (Go), Storage Platform</h3></div><div class='job-sub'><span class='company'>Wolt</span><span class='dot'></span><span>Berlin, Germany</span><span class='dot'></span><span>Senior</span></div><p class='job-why'>Strong evidence on Go and storage; one gap in Kubernetes ownership.</p><div class='job-meta'><span>2 days ago · Arbeitnow</span></div></div>
+                <div class='job-date'>2d</div>
+              </article>
+              <article class='job' tabindex='0'>
+                <div class='job-score'><strong>74</strong><span class='slots' aria-label='74 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Senior Software Engineer — Backend</h3></div><div class='job-sub'><span class='company'>Databricks</span><span class='dot'></span><span>Berlin, Germany</span><span class='dot'></span><span>Senior</span></div><p class='job-why'>Backend overlap is strong; Spark is not in the profile.</p><div class='job-meta'><span>4 days ago · Greenhouse</span></div></div>
+                <div class='job-date'>4d</div>
+              </article>
+              <article class='job' tabindex='0'>
+                <div class='job-score'><strong>69</strong><span class='slots' aria-label='69 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Engineering Manager, Fraud Prevention</h3></div><div class='job-sub'><span class='company'>Vinted</span><span class='dot'></span><span>Amsterdam, Netherlands</span><span class='dot'></span><span>Senior</span></div><p class='job-why'>Payments context fits; management scope is a real step.</p><div class='job-meta'><span>1 day ago · Arbeitnow</span></div></div>
+                <div class='job-date'>1d</div>
+              </article>
+              <article class='job' tabindex='0'>
+                <div class='job-score'><strong>63</strong><span class='slots' aria-label='63 out of 100'><i class='on'></i><i class='on'></i><i class='on'></i><i></i><i></i></span></div>
+                <div class='job-main'><div class='job-top'><h3 class='job-title'>Software Engineer, Core Technology</h3></div><div class='job-sub'><span class='company'>Stripe</span><span class='dot'></span><span>South San Francisco, US</span><span class='dot'></span><span>Mid</span></div><p class='job-why'>Location gate fails unless the role is confirmed remote.</p><div class='job-meta'><span>6 days ago · Greenhouse</span></div></div>
+                <div class='job-date'>6d</div>
+              </article>
+            </div>
+            <div class='c-foot'><span>Showing 4 of 11 · scan complete</span><button class='text-btn'>Load 7 more</button></div>
+          </section>
+          <aside class='c-inspect' aria-label='Selected posting'>
+            <div class='c-inspect-top'><span>SELECTED / 01</span><span>2d</span></div>
+            <h2 class='c-inspect-title'>Senior Backend Engineer (Go), Storage Platform</h2>
+            <div class='c-inspect-company'>Wolt · Berlin, Germany</div>
+            <div class='c-inspect-score'><strong>88</strong><span>/ 100 fit</span></div>
+            <div class='c-axes'><div class='c-axis'><span>Go</span><i><b style='width:94%'></b></i><em>94</em></div><div class='c-axis'><span>Storage</span><i><b style='width:91%'></b></i><em>91</em></div><div class='c-axis'><span>Systems</span><i><b style='width:86%'></b></i><em>86</em></div><div class='c-axis'><span>K8s</span><i><b style='width:42%'></b></i><em>42</em></div><div class='c-axis'><span>Domain</span><i><b style='width:78%'></b></i><em>78</em></div></div>
+            <div class='c-docs'><span class='micro'>APPLICATION WORKSPACE</span><div class='c-doc-row'><span>Tailored CV · v3</span><b>ready</b></div><div class='c-doc-row'><span>Cover letter · v1</span><b>draft</b></div><div class='c-doc-row'><span>ATS check</span><b>92 / pass</b></div><div class='c-doc-row'><span>Application email</span><b>ready</b></div></div>
+            <a class='btn btn-primary' href='#'>Open workspace <svg class='icon' aria-hidden='true'><use href='#i-up-right'/></svg></a>
+          </aside>
+        </div>
+      </div>
+    </div>
+  </div>
+  <section class='system'>
+    <div class='system-inner'>
+      <div class='system-top'><h2>Direction 03 — the craft</h2><p>A field instrument: dense type, measured ticks, one orange signal. It should feel read, not watched.</p></div>
+      <div class='system-grid'>
+        <div class='spec'><span class='spec-label'>TYPE</span><div class='spec-aa' style='font-family:IBM Plex Sans,sans-serif;font-weight:500'>Aa</div><p>IBM Plex Sans for the reading surface, IBM Plex Mono for every number, state and timestamp.</p></div>
+        <div class='spec'><span class='spec-label'>PALETTE</span><div class='swatches'><i style='background:#0c1412'></i><i style='background:#ff7448'></i><i style='background:#b7d39b'></i><i style='background:#34463e'></i></div><p>Night, signal orange, lichen. A dot grid instead of a gradient; nothing glows.</p></div>
+        <div class='spec'><span class='spec-label'>MOTION</span><div class='motion-line'></div><p>One radar sweep on load; the selected row moves the inspector without a page transition.</p></div>
+        <div class='spec'><span class='spec-label'>SIGNATURE</span><p style='margin-top:6px;font-size:13px;color:#1b1a16'>The coverage dial and five-axis fit strip. The index is visibly finite and browsable.</p></div>
+      </div>
+      <div class='system-workspace'><p><strong>The application workspace is a status board, not a second app.</strong> Document versions, ATS state and the timeline sit beside the posting.</p><div class='ws-tags'><span>CV v3</span><span>Letter v1</span><span>ATS 92</span><span>Timeline</span></div></div>
+    </div>
+  </section>
+</section>
+</main>
+<div class='toast' id='toast' role='status' aria-live='polite'></div>
+<script>
+const tabs = Array.from(document.querySelectorAll('.studio-tab'));
+const worlds = Array.from(document.querySelectorAll('.world'));
+function showWorld(id) {
+  worlds.forEach((w) => { const on = w.dataset.world === id; w.hidden = !on; w.classList.toggle('is-active', on); });
+  tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.world === id)));
+  try { if (history.replaceState) history.replaceState(null, '', '#' + id); } catch (e) {}
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+tabs.forEach((t) => t.addEventListener('click', () => showWorld(t.dataset.world)));
+const startWorld = window.location.hash.replace('#', '');
+if (startWorld && worlds.some((w) => w.dataset.world === startWorld)) showWorld(startWorld);
+
+document.querySelectorAll('[data-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const panel = document.getElementById(btn.dataset.toggle);
+    if (!panel) return;
+    const open = panel.classList.toggle('is-open');
+    panel.classList.toggle('is-closed', !open);
+    btn.setAttribute('aria-expanded', String(open));
+    const label = btn.querySelector('.toggle-label');
+    if (label) label.textContent = open ? 'Hide filters' : 'Filters';
+  });
+});
+
+document.querySelectorAll('.chip button').forEach((b) => b.addEventListener('click', () => b.closest('.chip').remove()));
+document.querySelectorAll('.seg').forEach((seg) => {
+  seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    seg.querySelectorAll('button').forEach((x) => x.classList.remove('is-on'));
+    b.classList.add('is-on');
+  }));
+});
+document.querySelectorAll('.c-source-inline button').forEach((b) => b.addEventListener('click', () => b.classList.toggle('is-on')));
+
+const toast = document.getElementById('toast');
+let toastTimer;
+document.querySelectorAll('.choose').forEach((b) => {
+  b.addEventListener('click', () => {
+    const name = b.dataset.choose === 'a' ? 'The Ledger' : b.dataset.choose === 'b' ? 'Query Desk' : 'Signal';
+    document.querySelectorAll('.choose').forEach((x) => { x.classList.remove('is-chosen'); const s = x.querySelector('span'); if (s) s.textContent = 'Choose ' + (x.dataset.choose === 'a' ? 'the Ledger' : x.dataset.choose === 'b' ? 'Query Desk' : 'Signal'); });
+    b.classList.add('is-chosen');
+    const label = b.querySelector('span');
+    if (label) label.textContent = name + ' selected';
+    toast.textContent = name + ' noted — tell me and I will build the next screen around it.';
+    toast.classList.add('is-on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('is-on'), 4200);
+  });
+});
+
+document.querySelectorAll('a[href="#"]').forEach((a) => a.addEventListener('click', (e) => e.preventDefault()));
+
+(function drawTicks() {
+  const g = document.getElementById('cTicks');
+  if (!g) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  for (let i = 0; i < 57; i++) {
+    const a = (i / 57) * Math.PI * 2 - Math.PI / 2;
+    const major = i % 7 === 0;
+    const selected = i === 0 || i === 15 || i === 29 || i === 43;
+    const r1 = selected ? 79 : major ? 85 : 88;
+    const r2 = 94;
+    const ln = document.createElementNS(ns, 'line');
+    ln.setAttribute('x1', String(120 + Math.cos(a) * r1));
+    ln.setAttribute('y1', String(120 + Math.sin(a) * r1));
+    ln.setAttribute('x2', String(120 + Math.cos(a) * r2));
+    ln.setAttribute('y2', String(120 + Math.sin(a) * r2));
+    ln.setAttribute('stroke', selected ? '#ff7448' : major ? '#8a978d' : '#34463e');
+    ln.setAttribute('stroke-width', selected ? '2' : '1');
+    g.appendChild(ln);
+  }
+})();
+</script>
+</body>
+</html>

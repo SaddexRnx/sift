@@ -1,0 +1,2057 @@
+/**
+ * The API. One file, because a router split into twelve files hides the shape
+ * of the thing. Sections are marked; each handler is small on purpose.
+ */
+import { createRouter, HttpError, bad, notFound, randomToken } from './http.ts';
+import { getDb, nowIso, setting, setSetting } from './db.ts';
+import {
+  createSession, destroySession, requireUser, requireAdmin, createUser, verifyPassword,
+  registrationMode, consumeInvite, markInvite, bootstrapAdmin, type User,
+} from './auth.ts';
+import { loadProfile, saveProfile, withFacts } from './core/profile.ts';
+import { ghostOf, ghostNote, freshClause, roleWordOf, aggregateSalary, SALARY_FLOOR, SALARY_CEIL } from './core/ghost.ts';
+import { scoreJob, profileReady } from './core/rules.ts';
+import { extractPdfText } from './core/pdf.ts';
+import { extractDocxText, extractPlainText } from './core/docx.ts';
+import { extractCvFacts } from './core/cv.ts';
+import { analyse, tailoredSummary, postingSkills } from './core/tailor.ts';
+import { COUNTRIES, TITLES, SKILLS, LANGUAGES, SENIORITIES } from './core/catalog.ts';
+import { scanProgress, runScan, rankOne, rankAllUsers, rankUser, ensureSeeded } from './core/scanner.ts';
+import { detectAts, ALL_PROVIDERS } from './providers/index.ts';
+import { readDataset } from './providers/dataset.ts';
+import { enrichIfThin } from './providers/detail.ts';
+import { upsertMany } from './core/upsert.ts';
+import { llmConfig, llmEnabled, deepScore, draftLetter, draftCvSummary, draftApplicationEmailAi, providerLabel, publicProviders, saveProviders, testModel } from './core/llm.ts';
+import { draftLocalLetter } from './core/tailor.ts';
+import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, savePacketVersion, updatePacketStatus } from './core/application.ts';
+import { resumePayload, resumePreview, letterPayload, cvTextFromSnapshot, themeList } from './core/documents.ts';
+import { DEFAULT_THEME } from './core/pdf/themes.ts';
+import { draftApplicationEmail, applicationEmailText } from './core/email.ts';
+import { buildInterviewKit } from './core/interview.ts';
+import { draftOutreach, findContacts } from './core/outreach.ts';
+import { buildNegotiation } from './core/negotiation.ts';
+import { followUpsFor } from './core/followup.ts';
+import { verifyJob } from './core/liveness.ts';
+import { isTranslatable, translateJob } from './core/translate.ts';
+import { discoverBoards } from './providers/discover.ts';
+
+import { resolve } from 'node:path';
+
+const router = createRouter({ staticDir: resolve(process.cwd(), 'web/dist') });
+
+function publicUser(u: User) {
+  return { id: u.id, email: u.email, name: u.name, role: u.role };
+}
+
+function str(v: unknown, max = 400): string {
+  return String(v ?? '').slice(0, max);
+}
+
+/** Simple in-memory throttle for auth endpoints. */
+const attempts = new Map<string, { n: number; until: number }>();
+function throttle(key: string, limit = 10, windowMs = 60_000) {
+  const now = Date.now();
+  const cur = attempts.get(key);
+  if (!cur || cur.until < now) {
+    attempts.set(key, { n: 1, until: now + windowMs });
+    return;
+  }
+  cur.n++;
+  if (cur.n > limit) throw new HttpError(429, 'Too many attempts. Wait a minute.', 'rate_limited');
+}
+
+// ─── Session ────────────────────────────────────────────────────────────────
+
+router.get('/api/health', () => ({ ok: true, now: nowIso() }));
+
+router.get('/api/bootstrap', (ctx) => {
+  const db = getDb();
+  const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as any).n as number;
+  const jobs = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
+  const sources = (db.prepare('SELECT COUNT(DISTINCT source) AS n FROM jobs').get() as any).n as number;
+  return {
+    needsSetup: users === 0,
+    registration: registrationMode(),
+    jobs,
+    sources,
+    providers: ALL_PROVIDERS.length,
+    llm: llmEnabled(),
+    version: '0.1.0',
+  };
+});
+
+router.post('/api/auth/register', (ctx) => {
+  const mode = registrationMode();
+  if (mode === 'closed') throw new HttpError(403, 'Sign-ups are closed on this instance', 'closed');
+  const email = str(ctx.body.email, 200);
+  throttle(`reg:${ctx.ip}`, 8);
+  const db = getDb();
+  const isFirst = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as any).n === 0;
+  if (mode === 'invite' && !isFirst) {
+    const code = str(ctx.body.invite, 40);
+    if (!code || !consumeInvite(code)) throw new HttpError(403, 'A valid invite code is required', 'invite');
+    const user = createUser(email, str(ctx.body.password, 200), str(ctx.body.name, 80), 'member');
+    if (ctx.body.ui_lang === 'fr' || ctx.body.ui_lang === 'en') saveProfile(user.id, { ui_lang: ctx.body.ui_lang });
+    markInvite(code, user.id);
+    createSession(user.id, ctx.ip, String(ctx.headers?.['user-agent'] || ''), ctx.res);
+    return { user: publicUser(user) };
+  }
+  const role = isFirst || !anyHumanAdmin() ? 'admin' : 'member';
+  const user = createUser(email, str(ctx.body.password, 200), str(ctx.body.name, 80), role);
+  if (ctx.body.ui_lang === 'fr' || ctx.body.ui_lang === 'en') saveProfile(user.id, { ui_lang: ctx.body.ui_lang });
+  createSession(user.id, ctx.ip, String(ctx.req.headers['user-agent'] || ''), ctx.res);
+  return { user: publicUser(user) };
+});
+
+/**
+ * True when nobody has ever opened an admin account on this instance.
+ *
+ * The seed admin from .env exists so the instance is usable on day one; if it
+ * was never signed into, the person registering is the real owner and gets the
+ * keys to Sources and the model config.
+ */
+function anyHumanAdmin(): boolean {
+  const row = getDb()
+    .prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND last_seen_at IS NOT NULL")
+    .get() as any;
+  return Number(row?.n || 0) > 0;
+}
+
+router.post('/api/admin/claim', (ctx) => {
+  const u = requireUser(ctx);
+  if (u.role === 'admin') return { ok: true, alreadyAdmin: true };
+  if (anyHumanAdmin()) throw new HttpError(403, 'This instance already has an admin', 'has_admin');
+  getDb().prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(u.id);
+  return { ok: true, role: 'admin' };
+});
+
+router.get('/api/admin/claimable', (ctx) => {
+  requireUser(ctx);
+  return { claimable: !anyHumanAdmin() };
+});
+
+router.post('/api/auth/login', (ctx) => {
+  const email = str(ctx.body.email, 200).toLowerCase().trim();
+  throttle(`login:${ctx.ip}:${email}`, 10);
+  const row = getDb().prepare('SELECT * FROM users WHERE email = ?').get(email) as any;
+  if (!row || !verifyPassword(str(ctx.body.password, 200), row.password_hash))
+    throw new HttpError(401, 'Email or password is wrong', 'bad_credentials');
+  getDb().prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(nowIso(), row.id);
+  createSession(row.id, ctx.ip, String(ctx.req.headers['user-agent'] || ''), ctx.res);
+  return { user: publicUser({ id: row.id, email: row.email, name: row.name, role: row.role }) };
+});
+
+router.post('/api/auth/logout', (ctx) => {
+  destroySession(ctx);
+  return { ok: true };
+});
+
+router.get('/api/me', (ctx) => {
+  if (!ctx.user) return { user: null, registration: registrationMode(), llm: false };
+  const profile = loadProfile(ctx.user.id);
+  const stats = statsFor(ctx.user.id);
+  return {
+    user: publicUser(ctx.user),
+    profile,
+    profileReady: profileReady(profile),
+    cv: profile.cv_facts
+      ? {
+          skills: profile.cv_facts.skills.length,
+          years: profile.cv_facts.years,
+          seniority: profile.cv_facts.seniority,
+          titles: profile.cv_facts.titles,
+          languages: profile.cv_facts.languages,
+          metrics: profile.cv_facts.metrics.length,
+          lines: profile.cv_facts.lines,
+        }
+      : null,
+    stats,
+    registration: registrationMode(),
+    llm: llmEnabled(ctx.user.id),
+    llmProvider: providerLabel(ctx.user.id),
+    isAdmin: ctx.user.role === 'admin',
+  };
+});
+
+// ─── Vocabulary ─────────────────────────────────────────────────────────────
+
+/**
+ * One source of truth for the pickers. The client renders these; the CV parser
+ * matches against the same list, so a chip the user picks is a fact it can find.
+ */
+router.get('/api/catalog', () => ({
+  titles: TITLES,
+  skills: SKILLS,
+  countries: COUNTRIES,
+  languages: LANGUAGES,
+  seniorities: SENIORITIES,
+}));
+
+/**
+ * Turn the browser's coordinates into a place the index can filter by. The
+ * lookup is server-side so we can send a proper user agent and cache it; jobs
+ * do not carry coordinates, so city + country is the honest granularity.
+ */
+const placeCache = new Map<string, { at: number; place: any }>();
+router.get('/api/geo/reverse', async (ctx) => {
+  requireUser(ctx);
+  const lat = Number(ctx.query.get('lat'));
+  const lon = Number(ctx.query.get('lon'));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    throw bad('A valid latitude and longitude are required');
+  }
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  const cached = placeCache.get(key);
+  if (cached && Date.now() - cached.at < 24 * 60 * 60_000) return { place: cached.place, cached: true };
+  let res: Response;
+  try {
+    res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=en&lat=${lat}&lon=${lon}`,
+      { headers: { 'user-agent': 'Sift local job index (personal use)' }, signal: AbortSignal.timeout(8_000) }
+    );
+  } catch {
+    throw new HttpError(502, 'Could not reach the place lookup. Enter a city instead.', 'geo_unreachable');
+  }
+  if (!res.ok) throw new HttpError(502, 'The place lookup did not answer. Enter a city instead.', 'geo_failed');
+  const data = await res.json().catch(() => null);
+  const address = data?.address || {};
+  const city = String(address.city || address.town || address.village || address.municipality || address.county || '').trim();
+  const region = String(address.state || address.region || '').trim();
+  const country = String(address.country || '').trim();
+  const countryCode = String(address.country_code || '').toUpperCase();
+  const place = { city, region, country, countryCode, label: [city, region, country].filter(Boolean).slice(0, 2).join(', ') || String(data?.display_name || '') };
+  placeCache.set(key, { at: Date.now(), place });
+  return { place, cached: false };
+});
+
+/**
+ * CV upload → text. Accepts a base64 payload rather than multipart: one less
+ * parser, and the browser can read the file it already has.
+ */
+router.post('/api/cv/parse', (ctx) => {
+  const u = requireUser(ctx);
+  const name = str(ctx.body.name, 200).toLowerCase();
+  const b64 = str(ctx.body.data, 12_000_000);
+  if (!b64) throw bad('No file sent');
+  const buf = Buffer.from(b64.replace(/^data:[^;]+;base64,/, ''), 'base64');
+  if (!buf.length) throw bad('That file was empty');
+  if (buf.length > 8 * 1024 * 1024) throw bad('Keep the file under 8 MB');
+
+  try {
+    if (name.endsWith('.pdf') || buf.subarray(0, 5).toString('latin1') === '%PDF-') {
+      const res = extractPdfText(buf);
+      if (!res.text) {
+        // Two different failures, two different fixes: a scan needs OCR or the
+        // original file, an unreadable encoding needs a re-export.
+        throw new HttpError(
+          422,
+          res.note === 'unreadable font encoding'
+            ? 'That PDF has text, but its fonts do not carry readable character codes, so nothing can be quoted from it. Open it in Word or Google Docs and export again as PDF, or upload the .docx.'
+            : 'That PDF has no text layer — it looks like a scan or an image export. Open it, select all and copy, or upload the original .docx / .txt.',
+          'no_text_layer'
+        );
+      }
+      const facts = extractCvFacts(res.text);
+      return { text: res.text, pages: res.pages, kind: 'pdf', name, facts: summary(facts) };
+    }
+    if (name.endsWith('.docx')) {
+      const text = extractDocxText(buf);
+      return { text, pages: null, kind: 'docx', name, facts: summary(extractCvFacts(text)) };
+    }
+    if (name.endsWith('.doc')) {
+      throw new HttpError(422, 'Old .doc files cannot be read. Save as .docx or PDF, or paste the text.', 'old_doc');
+    }
+    const text = extractPlainText(buf);
+    return { text, pages: null, kind: 'text', name, facts: summary(extractCvFacts(text)) };
+  } catch (e: any) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(422, e?.message || 'Could not read that file', 'cv_unreadable');
+  }
+});
+
+function summary(facts: ReturnType<typeof extractCvFacts>) {
+  return {
+    skills: facts.skills.length,
+    years: facts.years,
+    seniority: facts.seniority,
+    titles: facts.titles,
+    languages: facts.languages,
+    metrics: facts.metrics.length,
+  };
+}
+
+// ─── Profile ────────────────────────────────────────────────────────────────
+
+router.get('/api/profile', (ctx) => {
+  const u = requireUser(ctx);
+  return { profile: loadProfile(u.id), ready: profileReady(loadProfile(u.id)) };
+});
+
+router.put('/api/profile', (ctx) => {
+  const u = requireUser(ctx);
+  const b = ctx.body || {};
+  const profile = saveProfile(u.id, {
+    // Only what the request actually carries. str(undefined) is '', and saving
+    // '' would erase a field the client never mentioned.
+    headline: b.headline !== undefined ? str(b.headline, 200) : undefined,
+    location: b.location !== undefined ? str(b.location, 160) : undefined,
+    countries: Array.isArray(b.countries) ? b.countries.map((c: unknown) => str(c, 8)) : undefined,
+    remote_ok: b.remote_ok !== undefined ? !!b.remote_ok : undefined,
+    remote_scope: b.remote_scope === 'anywhere' || b.remote_scope === 'targets' ? b.remote_scope : undefined,
+    languages: Array.isArray(b.languages) ? b.languages : undefined,
+    needs_sponsorship: b.needs_sponsorship !== undefined ? !!b.needs_sponsorship : undefined,
+    years: b.years !== undefined ? Number(b.years) : undefined,
+    seniority: b.seniority !== undefined ? str(b.seniority, 40) : undefined,
+    titles: Array.isArray(b.titles) ? b.titles : undefined,
+    skills: Array.isArray(b.skills) ? b.skills : undefined,
+    exclude: Array.isArray(b.exclude) ? b.exclude : undefined,
+    min_salary:
+      b.min_salary === undefined ? undefined : b.min_salary === null || b.min_salary === '' ? null : Number(b.min_salary) || null,
+    currency: b.currency !== undefined ? str(b.currency, 8) : undefined,
+    cv_text: b.cv_text !== undefined ? str(b.cv_text, 120_000) : undefined,
+    ui_lang:
+      b.ui_lang === undefined
+        ? undefined
+        : b.ui_lang === 'en' || b.ui_lang === 'fr'
+          ? b.ui_lang
+          : (() => { throw bad('Unsupported interface language'); })(),
+    translate_jobs: b.translate_jobs !== undefined ? !!b.translate_jobs : undefined,
+  });
+  // Facts are re-read from the text on every save, so the evidence a score
+  // cites can never drift from the CV it claims to come from.
+  const withFactsProfile = saveProfile(u.id, withFacts(profile));
+  const ranked = b.re_rank === false ? 0 : rankUser(u.id);
+  return {
+    profile: withFactsProfile,
+    ready: profileReady(withFactsProfile),
+    ranked,
+    cv: withFactsProfile.cv_facts
+      ? {
+          skills: withFactsProfile.cv_facts.skills.length,
+          years: withFactsProfile.cv_facts.years,
+          seniority: withFactsProfile.cv_facts.seniority,
+          titles: withFactsProfile.cv_facts.titles,
+        }
+      : null,
+  };
+});
+
+// ─── Jobs ───────────────────────────────────────────────────────────────────
+
+function jobSelect(userId: number) {
+  return `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.employment_type,
+            j.seniority, j.salary_min, j.salary_max, j.currency, j.posted_at, j.first_seen_at,
+            j.canonical_url, j.apply_url, j.source, j.quality, j.department,
+            j.liveness, j.liveness_checked_at,
+            uj.state, uj.score, uj.note,
+            (SELECT COUNT(*) FROM job_sources js WHERE js.job_id = j.id) AS source_count,
+            (SELECT COUNT(*) FROM job_sources js WHERE js.job_id = j.id AND js.provider = j.source) AS own_source
+          FROM jobs j
+          LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?`;
+}
+
+const HIDDEN_STATES = ['dismissed'];
+
+
+// ─── The public reading room ────────────────────────────────────────────────
+// No account, no CV and no score. These routes expose only what a posting
+// already says in public, so a person can read the index before deciding
+// whether to install anything. They deliberately never touch users, kits or
+// user_jobs.
+
+// The public reading room asks the same aggregate questions on every visit.
+// Cache the expensive global counts for a few seconds so a landing-page poll or
+// a page of 24 rows does not rescan the whole index four times. A sweep is the
+// only writer, and a fifteen-second lag is well inside the live counter's
+// thirty-second refresh.
+const PUBLIC_CACHE_TTL = 15_000;
+const publicCache = new Map<string, { at: number; value: any }>();
+
+// Some feeds hand us UTF-8 bytes already decoded as Windows-1252. Repair one
+// damaged run at a time; a real accent must never turn into a replacement
+// character, so a failed round-trip leaves that run untouched.
+const CP1252_BACK: Record<string, number> = {
+  '€': 0x80, '‚': 0x82, 'ƒ': 0x83, '„': 0x84, '…': 0x85, '†': 0x86, '‡': 0x87,
+  'ˆ': 0x88, '‰': 0x89, 'Š': 0x8a, '‹': 0x8b, 'Œ': 0x8c, 'Ž': 0x8e,
+  '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '•': 0x95, '–': 0x96, '—': 0x97,
+  '˜': 0x98, '™': 0x99, 'š': 0x9a, '›': 0x9b, 'œ': 0x9c, 'ž': 0x9e, 'Ÿ': 0x9f,
+};
+
+function repairMojibake(text: string): string {
+  // Repair one damaged sequence at a time. A description can mix clean Unicode
+  // (a real en dash, a curly quote) with a few Windows-1252 runs; refusing the
+  // whole string would leave every one of those runs broken.
+  return text.replace(/(?:Ã[\u0080-\u00BF]|â[\u0080-\u00BF\u2018-\u2122]{1,2}|Â[\u0080-\u00BF])/g, (chunk) => {
+    const bytes: number[] = [];
+    for (const ch of chunk) {
+      const cp = ch.codePointAt(0)!;
+      if (cp <= 0xff) bytes.push(cp);
+      else if (CP1252_BACK[ch] !== undefined) bytes.push(CP1252_BACK[ch]);
+      else return chunk;
+    }
+    const fixed = Buffer.from(bytes).toString('utf8');
+    return fixed.includes('\uFFFD') ? chunk : fixed;
+  });
+}
+
+function publicCached<T>(key: string, load: () => T): T {
+  const hit = publicCache.get(key);
+  if (hit && Date.now() - hit.at < PUBLIC_CACHE_TTL) return hit.value as T;
+  const value = load();
+  publicCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+function publicAggregate(db: any) {
+  return publicCached('aggregate', () => {
+    const open = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any).n as number;
+    const jobs = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
+    const companies = (db.prepare('SELECT COUNT(DISTINCT company_norm) AS n FROM jobs').get() as any).n as number;
+    const sources = db.prepare("SELECT source AS id, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' GROUP BY source ORDER BY n DESC").all() as any[];
+    const facets = {
+      total: open,
+      countries: db.prepare("SELECT country AS code, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> '' GROUP BY country ORDER BY n DESC").all(),
+      cities: db.prepare("SELECT location, country, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND location IS NOT NULL AND location <> '' GROUP BY location, country ORDER BY n DESC LIMIT 300").all(),
+      seniorities: db.prepare("SELECT seniority, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND seniority IS NOT NULL AND seniority <> '' GROUP BY seniority ORDER BY n DESC").all(),
+      remote: (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND remote = 1").get() as any).n as number,
+      salary: (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND COALESCE(salary_max, salary_min, 0) > 0").get() as any).n as number,
+    };
+    return { jobs, open, companies, sources, facets };
+  });
+}
+
+router.get('/api/public/stats', () => {
+  const db = getDb();
+  const counts = publicCached('stats', () => ({
+    jobs: (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number,
+    open: (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any).n as number,
+    sources: (db.prepare('SELECT COUNT(DISTINCT source) AS n FROM jobs').get() as any).n as number,
+    companies: (db.prepare('SELECT COUNT(DISTINCT company_norm) AS n FROM jobs').get() as any).n as number,
+  }));
+  return { ...counts, lastScan: setting('last_scan_at'), generatedAt: nowIso() };
+});
+
+router.get('/api/public/jobs', (ctx) => {
+  const db = getDb();
+  const q = str(ctx.query.get('q'), 200).trim();
+  const remote = ctx.query.get('remote');
+  const seniority = str(ctx.query.get('seniority'), 30).toLowerCase();
+  const city = str(ctx.query.get('city'), 80).trim();
+  const source = str(ctx.query.get('source'), 60);
+  const sort = str(ctx.query.get('sort') || 'new', 20);
+  const rawMinSalary = Number(ctx.query.get('minSalary') || 0);
+  const minSalary = Number.isFinite(rawMinSalary) ? rawMinSalary : 0;
+  const rawMaxAge = Number(ctx.query.get('maxAge') || 0);
+  const maxAge = Number.isFinite(rawMaxAge) ? Math.min(3650, Math.max(0, Math.floor(rawMaxAge))) : 0;
+  const rawLimit = Number(ctx.query.get('limit') || 24);
+  const rawOffset = Number(ctx.query.get('offset') || 0);
+  const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 24;
+  const offset = Number.isFinite(rawOffset) ? Math.min(10_000_000, Math.max(0, Math.floor(rawOffset))) : 0;
+  const where: string[] = ["j.liveness <> 'gone'"];
+  const params: any[] = [];
+  if (q) {
+    const terms = q.replace(/[^\p{L}\p{N}\s+#.-]/gu, ' ').split(/\s+/).filter(Boolean).slice(0, 8).map((t) => `\"${t}\"*`).join(' AND ');
+    if (terms) {
+      where.push('j.id IN (SELECT rowid FROM jobs_fts WHERE jobs_fts MATCH ?)');
+      params.push(terms);
+    }
+  }
+  if (remote === '1') where.push('j.remote = 1');
+  else if (remote === '0') where.push('j.remote = 0');
+  if ((SENIORITIES as readonly string[]).includes(seniority)) {
+    where.push('j.seniority = ?');
+    params.push(seniority);
+  }
+  if (city) { where.push('j.location LIKE ?'); params.push(`%${city}%`); }
+  if (source) { where.push('j.source = ?'); params.push(source); }
+  if (minSalary > 0) { where.push('COALESCE(j.salary_max, j.salary_min, 0) >= ?'); params.push(minSalary); }
+  if (maxAge > 0) { where.push('j.first_seen_at >= ?'); params.push(new Date(Date.now() - maxAge * 864e5).toISOString()); }
+  const countrySet = str(ctx.query.get('countries'), 160).split(',').map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 30);
+  const country = str(ctx.query.get('country'), 2).toUpperCase();
+  if (countrySet.length) {
+    where.push(`j.country IN (${countrySet.map(() => '?').join(',')})`);
+    params.push(...countrySet);
+  } else if (country) {
+    where.push('j.country = ?');
+    params.push(country);
+  }
+  const order = sort === 'salary'
+    ? 'COALESCE(j.salary_max, j.salary_min, 0) DESC, COALESCE(j.posted_at, j.first_seen_at) DESC'
+    : sort === 'company'
+      ? 'j.company COLLATE NOCASE ASC, COALESCE(j.posted_at, j.first_seen_at) DESC'
+      : 'COALESCE(j.posted_at, j.first_seen_at) DESC, j.id DESC';
+  const whereSql = `WHERE ${where.join(' AND ')}`;
+  const rows = db.prepare(
+    `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.employment_type,
+            j.seniority, j.salary_min, j.salary_max, j.currency, j.posted_at, j.first_seen_at,
+            j.canonical_url, j.apply_url, j.source, j.department, j.liveness
+       FROM jobs j ${whereSql}
+      ORDER BY ${order} LIMIT ? OFFSET ?`
+  ).all(...params, limit, offset) as any[];
+  // The landing page asks for three rows and never reads the facet blocks.
+  // Let it skip the global aggregate so the reading room opens immediately.
+  const includeFacets = ctx.query.get('facets') !== '0';
+  const aggregate = includeFacets ? publicAggregate(db) : null;
+  const total = !includeFacets
+    ? (db.prepare(`SELECT COUNT(*) AS n FROM jobs j ${whereSql}`).get(...params) as any).n as number
+    : where.length === 1
+      ? aggregate!.open
+      : (db.prepare(`SELECT COUNT(*) AS n FROM jobs j ${whereSql}`).get(...params) as any).n as number;
+  return {
+    jobs: rows,
+    total,
+    sources: aggregate?.sources ?? [],
+    facets: aggregate?.facets ?? null,
+    hasMore: offset + rows.length < total,
+    generatedAt: nowIso(),
+  };
+});
+
+router.get('/api/public/jobs/:id', (ctx) => {
+  const id = Number(ctx.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw bad('Invalid job id');
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as any;
+  if (!job) throw notFound('That posting is not in the index');
+  const description = repairMojibake(String(job.description || '')).slice(0, 30000);
+  const contacts = findContacts(description)
+    .filter((c) => c.kind === 'linkedin' || (c.kind === 'email' &&
+      !/no-?reply|do-?not-?reply/i.test(c.value) &&
+      !/^(privacy|legal|press|media|security|abuse|billing|unsubscribe)@/i.test(c.value)))
+    .slice(0, 6)
+    .map((c) => ({ kind: c.kind, value: c.value }));
+  const sources = db.prepare(
+    `SELECT js.provider, js.url, p.label FROM job_sources js
+       LEFT JOIN provider_health p ON p.provider = js.provider
+      WHERE js.job_id = ? ORDER BY js.seen_at ASC`
+  ).all(job.id) as any[];
+  const similar = db.prepare(
+    `SELECT id, title, company, location, remote, posted_at, first_seen_at FROM jobs
+      WHERE company_norm = ? AND id != ? AND liveness <> 'gone'
+      ORDER BY COALESCE(posted_at, first_seen_at) DESC LIMIT 4`
+  ).all(job.company_norm, job.id) as any[];
+  return {
+    job: {
+      id: job.id, title: job.title, company: job.company, location: job.location, country: job.country,
+      remote: job.remote, employment_type: job.employment_type, seniority: job.seniority,
+      salary_min: job.salary_min, salary_max: job.salary_max, currency: job.currency,
+      posted_at: job.posted_at, first_seen_at: job.first_seen_at, department: job.department,
+      source: job.source, liveness: job.liveness, description,
+      canonical_url: job.canonical_url, apply_url: job.apply_url || job.canonical_url,
+      source_count: (db.prepare('SELECT COUNT(*) AS n FROM job_sources WHERE job_id = ?').get(job.id) as any).n as number,
+    },
+    contacts,
+    sources,
+    similar,
+  };
+});
+
+router.get('/api/jobs', (ctx) => {
+  const u = requireUser(ctx);
+  const q = str(ctx.query.get('q'), 200).trim();
+  const state = str(ctx.query.get('state'), 40);
+  const source = str(ctx.query.get('source'), 60);
+  const remote = ctx.query.get('remote');
+  const rawMinScore = Number(ctx.query.get('minScore') || 0);
+  const rawMaxAge = Number(ctx.query.get('maxAge') || 0);
+  const minScore = Number.isFinite(rawMinScore) ? rawMinScore : 0;
+  const maxAge = Number.isFinite(rawMaxAge) ? rawMaxAge : 0;
+  const sort = str(ctx.query.get('sort') || 'score', 20);
+  // "cv" is the default view: only postings with a score, i.e. ones the scorer
+  // could actually compare against a profile. "all" is the raw index.
+  const scope = str(ctx.query.get('scope') || 'cv', 10);
+  const rawLimit = Number(ctx.query.get('limit') || 30);
+  const rawOffset = Number(ctx.query.get('offset') || 0);
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 30;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+
+  const where: string[] = [];
+  const params: any[] = [u.id];
+
+  if (q) {
+    const terms = q
+      .replace(/[^\p{L}\p{N}\s+#.-]/gu, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 8)
+      .map((t) => `"${t}"*`)
+      .join(' AND ');
+    if (terms) {
+      where.push('j.id IN (SELECT rowid FROM jobs_fts WHERE jobs_fts MATCH ?)');
+      params.push(terms);
+    }
+  }
+  // Record exactly where the state clause sits, so the per-state count query
+  // can drop that one clause and its params. `all` has no clause at all; the
+  // old code still treated index 0 as one and quietly dropped the scope.
+  const stateStart = params.length;
+  let stateIdx = -1;
+  if (state === 'saved' || state === 'applied' || state === 'interview' || state === 'offer' || state === 'rejected' || state === 'dismissed') {
+    stateIdx = where.length;
+    where.push('uj.state = ?');
+    params.push(state);
+  } else if (state === 'all') {
+    // no state filter
+  } else {
+    stateIdx = where.length;
+    where.push(`(uj.state IS NULL OR uj.state NOT IN (${HIDDEN_STATES.map(() => '?').join(',')}))`);
+    params.push(...HIDDEN_STATES);
+  }
+  const stateCount = params.length - stateStart;
+  if (source) {
+    where.push('EXISTS (SELECT 1 FROM job_sources js WHERE js.job_id = j.id AND js.provider = ?)');
+    params.push(source);
+  }
+  // "Matched to my CV" means scored *and* not vetoed by a gate: a posting in
+  // the wrong country or refusing sponsorship is not a match, however well the
+  // words line up. It still exists — the Everything view shows it.
+  if (scope === 'cv') where.push('uj.score IS NOT NULL AND uj.vetoed = 0');
+  if (str(ctx.query.get('dismissed')) === 'hide') where.push("COALESCE(uj.state, '') <> 'dismissed'");
+  if (remote === '1') where.push('j.remote = 1');
+  else if (remote === '0') where.push('j.remote = 0');
+  const seniority = str(ctx.query.get('seniority'), 30).toLowerCase();
+  if ((SENIORITIES as readonly string[]).includes(seniority)) {
+    where.push('j.seniority = ?');
+    params.push(seniority);
+  }
+  const city = str(ctx.query.get('city'), 80).trim();
+  if (city) {
+    where.push('j.location LIKE ?');
+    params.push(`%${city}%`);
+  }
+  if (minScore > 0) {
+    where.push('COALESCE(uj.score, 0) >= ?');
+    params.push(minScore);
+  }
+  const country = str(ctx.query.get('country'), 2).toUpperCase();
+  // One country is the old URL shape; the Ledger filter rail sends a set.
+  const countrySet = str(ctx.query.get('countries'), 160)
+    .split(',')
+    .map((c) => c.trim().toUpperCase())
+    .filter((c) => /^[A-Z]{2}$/.test(c))
+    .slice(0, 30);
+  if (countrySet.length) {
+    where.push(`j.country IN (${countrySet.map(() => '?').join(',')})`);
+    params.push(...countrySet);
+  } else if (country) {
+    where.push('j.country = ?');
+    params.push(country);
+  }
+  const rawMinSalary = Number(ctx.query.get('minSalary') || 0);
+  const minSalary = Number.isFinite(rawMinSalary) ? rawMinSalary : 0;
+  if (minSalary > 0) {
+    where.push('COALESCE(j.salary_max, j.salary_min, 0) >= ?');
+    params.push(minSalary);
+  }
+  if (maxAge > 0) {
+    where.push('j.first_seen_at >= ?');
+    params.push(new Date(Date.now() - maxAge * 864e5).toISOString());
+  }
+
+  const order =
+    sort === 'new'
+      ? 'COALESCE(j.posted_at, j.first_seen_at) DESC'
+      : sort === 'company'
+        ? 'j.company ASC, COALESCE(uj.score,0) DESC'
+        : sort === 'salary'
+          ? 'COALESCE(j.salary_max, j.salary_min, 0) DESC, COALESCE(uj.score,0) DESC'
+          : 'COALESCE(uj.score, -1) DESC, COALESCE(j.posted_at, j.first_seen_at) DESC';
+
+  const db = getDb();
+  if (ctx.query.get('stale') === 'hide') {
+    const fresh = freshClause();
+    where.push(fresh.sql);
+    params.push(fresh.param);
+  }
+  // Page first, decorate second. Sorting the full jobSelect (two correlated
+  // source counts and the score join) made SQLite materialise a row for every
+  // posting just to keep 40. The id pass sorts 14k integers; only the page pays
+  // for the extra columns and source lookups.
+  const pageRows = db
+    .prepare(`SELECT j.id FROM jobs j
+      LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ?
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY ${order} LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset) as Array<{ id: number }>;
+  const pageIds = pageRows.map((r) => r.id);
+  const byId = new Map<number, any>();
+  if (pageIds.length) {
+    const placeholders = pageIds.map(() => '?').join(',');
+    const selected = db
+      .prepare(`${jobSelect(u.id)} WHERE j.id IN (${placeholders})`)
+      .all(u.id, ...pageIds) as any[];
+    for (const row of selected) byId.set(Number(row.id), row);
+  }
+  const rows = pageIds.map((id) => byId.get(id)).filter(Boolean).map((r) => ({ ...r, ghost: ghostOf(r) }));
+  const total = (
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ? ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`)
+      .get(...params) as any
+  ).n as number;
+
+  const sources = db
+    .prepare(
+      `SELECT js.provider AS id, COUNT(*) AS n FROM job_sources js
+        GROUP BY js.provider ORDER BY n DESC`
+    )
+    .all() as any[];
+
+  // The rail needs the whole market, not just the rows on the current page.
+  // These counts are deliberately global: they describe the index the person
+  // is filtering, so a country does not disappear the moment it is selected.
+  const facets = {
+    total: (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number,
+    countries: db
+      .prepare(
+        `SELECT country AS code, COUNT(*) AS n FROM jobs
+          WHERE country IS NOT NULL AND country <> '' GROUP BY country ORDER BY n DESC`
+      )
+      .all() as any[],
+    cities: db
+      .prepare(
+        `SELECT location, country, COUNT(*) AS n FROM jobs INDEXED BY jobs_place
+          WHERE location IS NOT NULL AND location <> '' GROUP BY location, country ORDER BY n DESC LIMIT 400`
+      )
+      .all() as any[],
+    seniorities: db
+      .prepare(
+        `SELECT seniority, COUNT(*) AS n FROM jobs
+          WHERE seniority IS NOT NULL AND seniority <> '' GROUP BY seniority ORDER BY n DESC`
+      )
+      .all() as any[],
+    remote: (db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE remote = 1').get() as any).n as number,
+    salary: (db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE COALESCE(salary_max, salary_min, 0) > 0').get() as any).n as number,
+  };
+
+  // Per-state counts on the same filtered set minus the state filter, so the
+  // segmented control shows where the postings actually are. Without it,
+  // Inbox and All look identical when nothing is dismissed, and the filter
+  // feels broken even when it is not.
+  const base = stateIdx >= 0 ? where.filter((_, i) => i !== stateIdx) : where.slice();
+  // params[0] belongs to the LEFT JOIN, not to a where clause; the counts query
+  // binds that join itself, so it is dropped here too. The state params sit at
+  // stateStart - 1 in this sliced list.
+  const baseParams = params.slice(1);
+  if (stateIdx >= 0 && stateCount > 0) baseParams.splice(stateStart - 1, stateCount);
+  const countRows = db
+    .prepare(
+      `SELECT uj.state AS state, COUNT(*) AS n FROM jobs j
+        LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ?
+        ${base.length ? `WHERE ${base.join(' AND ')}` : ''} GROUP BY uj.state`
+    )
+    .all(u.id, ...baseParams) as any[];
+  const counts: Record<string, number> = {};
+  let uncounted = 0;
+  for (const c of countRows) {
+    if (c.state) counts[c.state] = Number(c.n);
+    else uncounted = Number(c.n);
+  }
+  // Scored-but-untouched rows are stored as 'new' now, so add the null bucket
+  // rather than replacing whatever the GROUP BY already counted.
+  counts.new = (counts.new || 0) + uncounted;
+
+  return { jobs: rows, total, sources, counts, facets, hasMore: offset + rows.length < total };
+});
+
+// ─── Scout ───────────────────────────────────────────────────────────────────
+
+/**
+ * The scout answers one question: what is the best the index has found for
+ * this CV lately. It reads the same scored rows the feed ranks after every
+ * sweep, but sorts by match quality and can report only what arrived since a
+ * timestamp, so the page can keep watching without repeating itself.
+ */
+router.get('/api/scout', (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const minScore = Math.max(0, Math.min(100, Number(ctx.query.get('min') || 55) || 55));
+  const days = Math.max(1, Math.min(30, Number(ctx.query.get('days') || 7) || 7));
+  const sinceRaw = str(ctx.query.get('since'), 40);
+  const since = sinceRaw && !Number.isNaN(Date.parse(sinceRaw)) ? new Date(Date.parse(sinceRaw)).toISOString() : null;
+  const limit = Math.max(5, Math.min(60, Number(ctx.query.get('limit') || 30) || 30));
+
+  const where = [
+    'uj.user_id = ?',
+    'uj.score >= ?',
+    'uj.vetoed = 0',
+    `(uj.state IS NULL OR uj.state = 'new')`,
+    "j.liveness <> 'gone'",
+    'j.first_seen_at >= ?',
+  ];
+  const params: unknown[] = [u.id, minScore, new Date(Date.now() - days * 864e5).toISOString()];
+  if (since) {
+    where.push('j.first_seen_at > ?');
+    params.push(since);
+  }
+
+  const rows = db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.employment_type,
+              j.seniority, j.salary_min, j.salary_max, j.currency, j.posted_at, j.first_seen_at,
+              j.canonical_url, j.apply_url, j.source, j.department, j.liveness,
+              uj.state, uj.score, uj.note
+         FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY uj.score DESC, j.first_seen_at DESC
+        LIMIT ?`
+    )
+    .all(...params, limit) as any[];
+  const jobs = rows.map((r) => ({ ...r, ghost: ghostOf(r) }));
+
+  const best = jobs[0]?.score ?? null;
+  const totals = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
+        WHERE uj.user_id = ? AND uj.score >= ? AND uj.vetoed = 0
+          AND (uj.state IS NULL OR uj.state = 'new') AND j.liveness <> 'gone'
+          AND j.first_seen_at >= ?`
+    )
+    .get(u.id, minScore, new Date(Date.now() - days * 864e5).toISOString()) as any;
+  const fresh = since
+    ? (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
+              WHERE uj.user_id = ? AND uj.score >= ? AND uj.vetoed = 0
+                AND (uj.state IS NULL OR uj.state = 'new') AND j.liveness <> 'gone'
+                AND j.first_seen_at > ? AND j.first_seen_at >= ?`
+          )
+          .get(u.id, minScore, since, new Date(Date.now() - 30 * 864e5).toISOString()) as any
+      ).n
+    : 0;
+
+  return {
+    jobs,
+    best,
+    watched: Number(totals?.n || 0),
+    fresh,
+    minScore,
+    days,
+    since,
+    lastScan: setting('last_scan_at'),
+    generatedAt: nowIso(),
+  };
+});
+
+router.get('/api/jobs/:id', async (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound('That posting is not in the index');
+  await enrichIfThin(job);
+  const uj = db.prepare('SELECT * FROM user_jobs WHERE user_id = ? AND job_id = ?').get(u.id, job.id) as any;
+  const sources = db
+    .prepare(
+      `SELECT js.provider, js.url, p.label FROM job_sources js
+        LEFT JOIN provider_health p ON p.provider = js.provider
+        WHERE js.job_id = ? ORDER BY js.seen_at ASC`
+    )
+    .all(job.id) as any[];
+  const profile = loadProfile(u.id);
+  const memo = uj?.score_json ? JSON.parse(uj.score_json) : null;
+  const verdict = memo && memo.dimensions ? memo : profileReady(profile) ? scoreJob(job, profile) : null;
+  const kit = db.prepare('SELECT kind, content, created_at FROM kits WHERE user_id = ? AND job_id = ?').all(u.id, job.id);
+  const ghost = ghostOf(job);
+  return {
+    job,
+    ghost,
+    ghostNote: ghostNote(ghost),
+    state: uj?.state || 'new',
+    note: uj?.note || '',
+    verdict,
+    sources,
+    kit,
+    similar: db
+      .prepare(
+        `SELECT id, title, company, location, remote FROM jobs
+          WHERE company_norm = ? AND id != ? ORDER BY last_seen_at DESC LIMIT 5`
+      )
+      .all(job.company_norm, job.id),
+  };
+});
+
+/**
+ * A translated posting is opt-in twice: the reader switched job translation on,
+ * and they opened one posting. The cache is shared because a posting's text is
+ * shared; no note, CV or account detail is ever sent to the model.
+ */
+router.get('/api/jobs/:id/translation', async (ctx) => {
+  const u = requireUser(ctx);
+  const lang = ctx.query.get('lang');
+  if (!isTranslatable(lang)) return { translated: false, reason: 'unsupported' };
+  const profile = loadProfile(u.id);
+  if (!profile.translate_jobs) {
+    return { translated: false, reason: 'off' };
+  }
+  const db = getDb();
+  const job = db.prepare('SELECT id, title, description FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound('That posting is not in the index');
+  return translateJob(job, lang, u.id);
+});
+
+router.get('/api/jobs/:id/salary', (ctx) => {
+  requireUser(ctx);
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound();
+  const word = roleWordOf(job.title);
+  const company = db
+    .prepare('SELECT salary_min, salary_max, currency FROM jobs WHERE company_norm = ? AND salary_min IS NOT NULL')
+    .all(job.company_norm) as any[];
+  // A posting with no country has no local market: comparing it to every
+  // null-country posting on earth produced "13k–675k USD", which is true and
+  // useless. Only a known country gets a market row.
+  const role = job.country
+    ? (db
+        .prepare(
+          `SELECT salary_min, salary_max, currency FROM jobs
+             WHERE salary_min IS NOT NULL AND country = ? AND lower(title) LIKE ?
+             AND salary_min >= ? AND salary_min <= ?`
+        )
+        .all(job.country, `%${word}%`, SALARY_FLOOR, SALARY_CEIL) as any[])
+    : [];
+  const mine =
+    job.salary_min || job.salary_max
+      ? {
+          min: job.salary_min ?? job.salary_max,
+          max: job.salary_max ?? job.salary_min,
+          currency: (job.currency || '').toUpperCase(),
+        }
+      : null;
+  return {
+    word,
+    mine,
+    company: aggregateSalary(company),
+    role: aggregateSalary(role),
+    roleNote: job.country ? null : 'This posting has no country, so there is no local market to compare against.',
+  };
+});
+
+router.post('/api/jobs/:id/state', (ctx) => {
+  const u = requireUser(ctx);
+  const state = str(ctx.body.state, 20);
+  const allowed = ['new', 'saved', 'applied', 'interview', 'offer', 'rejected', 'dismissed'];
+  if (!allowed.includes(state)) throw bad('Unknown state');
+  const db = getDb();
+  const job = db.prepare('SELECT id FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound();
+  const before = db.prepare('SELECT state FROM user_jobs WHERE user_id = ? AND job_id = ?').get(u.id, job.id) as any;
+  db.prepare(
+    `INSERT INTO user_jobs (user_id, job_id, state, note, updated_at) VALUES (?,?,?,?,?)
+     ON CONFLICT(user_id, job_id) DO UPDATE SET state = excluded.state,
+       note = COALESCE(excluded.note, user_jobs.note), updated_at = excluded.updated_at`
+  ).run(u.id, job.id, state, ctx.body.note != null ? str(ctx.body.note, 2000) : null, nowIso());
+  if (before?.state !== state) {
+    db.prepare('INSERT INTO events (user_id, job_id, type, payload, created_at) VALUES (?,?,?,?,?)').run(
+      u.id, job.id, 'state', JSON.stringify({ from: before?.state || null, to: state }), nowIso()
+    );
+    const activityType = state === 'applied' ? 'applied' : state === 'interview' ? 'interview' : state === 'offer' || state === 'rejected' ? 'outcome' : 'state';
+    const activityPayload = state === 'offer' || state === 'rejected' ? { from: before?.state || null, outcome: state } : { from: before?.state || null, to: state };
+    appendApplicationActivity(db as any, { userId: u.id, jobId: job.id, type: activityType, occurredAt: nowIso(), payload: activityPayload });
+  }
+  return { ok: true, state };
+});
+
+router.post('/api/jobs/:id/score', async (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profileReady(profile)) throw bad('Add your targets first — a score with no profile is noise', 'no_profile');
+  const rules = scoreJob(job, profile);
+  if (!llmEnabled(u.id)) return { rules, deep: null, hint: 'Rules-only. Add a model key in Settings for a second opinion.' };
+  const deep = await deepScore(job, profile, rules, u.id);
+  db.prepare(
+    `UPDATE user_jobs SET score_json = ?, updated_at = ? WHERE user_id = ? AND job_id = ?`
+  ).run(JSON.stringify({ ...rules, deep }), nowIso(), u.id, job.id);
+  return { rules, deep };
+});
+
+/**
+ * The kit for one posting: what the posting asks for, what the CV proves, and a
+ * letter built from the two. Local by default; the model is opt-in.
+ */
+router.get('/api/jobs/:id/kit', (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  const saved = db
+    .prepare("SELECT content, created_at FROM kits WHERE user_id = ? AND job_id = ? AND kind = 'cover_letter'")
+    .get(u.id, job.id) as any;
+  return {
+    letter: saved?.content || '',
+    savedAt: saved?.created_at || null,
+    analysis: analyse(profile, job),
+    summary: tailoredSummary(profile, job),
+    terms: postingSkills(job, 12),
+    hasCv: !!profile.cv_text,
+  };
+});
+
+router.post('/api/jobs/:id/kit', async (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text) throw bad('Upload your CV first — a letter written from nothing is a lie', 'no_cv');
+
+  const mode = str(ctx.body.mode || 'local', 10);
+  const tone = str(ctx.body.tone || 'direct', 20);
+  const length = str(ctx.body.length || 'standard', 10) === 'short' ? 'short' : 'standard';
+  const emphasis = Array.isArray(ctx.body.emphasis) ? ctx.body.emphasis.map((x: unknown) => str(x, 40)).slice(0, 6) : [];
+
+  let content: string;
+  if (mode === 'model') {
+    if (!llmEnabled(u.id)) throw bad('No model key configured. Settings → AI, or generate locally.', 'no_llm');
+    content = await draftLetter(job, profile, tone, u.id);
+  } else {
+    content = draftLocalLetter(profile, job, { tone, length, emphasis });
+  }
+
+  // An edited letter is saved separately from a generated one, so regenerating
+  // never destroys work the user did by hand.
+  db.prepare(
+    `INSERT INTO kits (user_id, job_id, kind, content, created_at) VALUES (?,?,?,?,?)
+     ON CONFLICT(user_id, job_id, kind) DO UPDATE SET content = excluded.content, created_at = excluded.created_at`
+  ).run(u.id, job.id, 'cover_letter', content, nowIso());
+  return { letter: content, mode };
+});
+
+router.put('/api/jobs/:id/kit', (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const content = str(ctx.body.letter, 20_000);
+  db.prepare(
+    `INSERT INTO kits (user_id, job_id, kind, content, created_at) VALUES (?,?,?,?,?)
+     ON CONFLICT(user_id, job_id, kind) DO UPDATE SET content = excluded.content, created_at = excluded.created_at`
+  ).run(u.id, Number(ctx.params.id), 'cover_letter', content, nowIso());
+  return { ok: true, savedAt: nowIso() };
+});
+
+router.post('/api/jobs/:id/letter', async (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text) throw bad('Add your CV text in Profile first', 'no_cv');
+  const tone = str(ctx.body.tone || 'direct', 40);
+  const text = await draftLetter(job, profile, tone, u.id);
+  db.prepare(
+    `INSERT INTO kits (user_id, job_id, kind, content, created_at) VALUES (?,?,?,?,?)
+     ON CONFLICT(user_id, job_id, kind) DO UPDATE SET content = excluded.content, created_at = excluded.created_at`
+  ).run(u.id, job.id, 'cover_letter', text, nowIso());
+  return { content: text };
+});
+
+router.get('/api/jobs/:id/application-documents', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
+  return { documents: getPacketVersions(db as any, u.id, jobId) };
+});
+
+router.post('/api/jobs/:id/application-documents/:kind/draft', async (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const kind = str(ctx.params.kind, 40);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  if (!['tailored_cv', 'cover_letter', 'application_answers', 'application_email'].includes(kind)) throw bad('Unknown packet document kind');
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  const canAi = llmEnabled(u.id) && profile.cv_text.trim().length > 0;
+  let content: string;
+  let warning: string | null = null;
+  if (kind === 'tailored_cv') {
+    if (!profile.cv_text.trim()) throw bad('Upload your CV first', 'no_cv');
+    const snapshot = createTailoredCvSnapshot(profile, job);
+    if (canAi) {
+      await draftCvSummary(job, profile, u.id)
+        .then((summary) => { if (summary.trim()) snapshot.summary = summary.trim(); })
+        .catch((error: any) => { warning = String(error?.message || 'AI summary failed'); });
+    }
+    content = JSON.stringify({ ...snapshot, source: canAi && !warning ? 'ai_cv' : 'local_cv' });
+  } else if (kind === 'cover_letter') {
+    if (!profile.cv_text.trim()) throw bad('Upload your CV first', 'no_cv');
+    let text = draftLocalLetter(profile, job);
+    if (canAi) {
+      await draftLetter(job, profile, 'direct', u.id)
+        .then((written) => { if (written.trim()) text = written.trim(); })
+        .catch((error: any) => { warning = String(error?.message || 'AI letter failed'); });
+    }
+    content = JSON.stringify({ text, createdAt: nowIso(), source: canAi && !warning ? 'ai_cv' : 'local_cv' });
+  } else if (kind === 'application_email') {
+    const local = draftApplicationEmail(profile, job, { name: displayName(u) });
+    let email = local;
+    if (canAi) {
+      await draftApplicationEmailAi(job, profile, { name: displayName(u), userId: u.id })
+        .then((written) => { email = { ...local, ...written }; })
+        .catch((error: any) => { warning = String(error?.message || 'AI email failed'); });
+    }
+    content = JSON.stringify({ ...email, text: applicationEmailText(email), createdAt: nowIso(), source: canAi && !warning ? 'ai_cv' : 'local_cv' });
+  } else {
+    content = JSON.stringify({ answers: [], createdAt: nowIso() });
+  }
+  return { document: savePacketVersion(db as any, { userId: u.id, jobId, kind: kind as any, content, status: 'draft' }), warning };
+});
+
+/** One click: tailored CV snapshot, cover letter and application email,
+ * written together so the same facts and gaps appear in all three. */
+router.post('/api/jobs/:id/application-packet', async (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text.trim()) throw bad('Add your CV in Profile first', 'no_cv');
+
+  const localLetter = draftLocalLetter(profile, job);
+  const localEmail = draftApplicationEmail(profile, job, { name: displayName(u) });
+  const warnings: string[] = [];
+  const canAi = llmEnabled(u.id);
+  const fallbackEmail = {
+    subject: localEmail.subject,
+    greeting: localEmail.greeting,
+    body: localEmail.body,
+    words: localEmail.words,
+  };
+
+  /** One document can fall back while the others are written by the model.
+   * Track that per item so the saved source label is honest. The work is a
+   * factory on purpose: with no model connected the draft functions reject
+   * immediately, and a promise created and never awaited would take the whole
+   * process down as an unhandled rejection. */
+  const attempt = async <T>(label: string, work: () => Promise<T>, value: T): Promise<{ value: T; ai: boolean }> => {
+    if (!canAi) return { value, ai: false };
+    try {
+      return { value: await work(), ai: true };
+    } catch (error: any) {
+      warnings.push(`${label}: ${String(error?.message || 'model failed').slice(0, 240)}`);
+      return { value, ai: false };
+    }
+  };
+
+  const [cvAttempt, letterAttempt, emailAttempt] = await Promise.all([
+    attempt('CV profile', () => draftCvSummary(job, profile, u.id), ''),
+    attempt('Cover letter', () => draftLetter(job, profile, 'direct', u.id), localLetter),
+    attempt('Email', () => draftApplicationEmailAi(job, profile, { name: displayName(u), userId: u.id }), fallbackEmail),
+  ]);
+  const summary = cvAttempt.value;
+  const letterText = letterAttempt.value;
+  const email = emailAttempt.value;
+
+  const snapshot = createTailoredCvSnapshot(profile, job);
+  if (cvAttempt.ai && summary.trim()) snapshot.summary = summary.trim();
+  const at = nowIso();
+  const cvDoc = savePacketVersion(db as any, {
+    userId: u.id, jobId, kind: 'tailored_cv',
+    content: JSON.stringify({ ...snapshot, source: cvAttempt.ai ? 'ai_cv' : 'local_cv', createdAt: at }),
+    status: 'draft',
+  });
+  const letterDoc = savePacketVersion(db as any, {
+    userId: u.id, jobId, kind: 'cover_letter',
+    content: JSON.stringify({ text: letterText.trim(), createdAt: at, source: letterAttempt.ai ? 'ai_cv' : 'local_cv' }),
+    status: 'draft',
+  });
+  const emailDoc = savePacketVersion(db as any, {
+    userId: u.id, jobId, kind: 'application_email',
+    content: JSON.stringify({
+      ...email,
+      attachments: localEmail.attachments,
+      notes: localEmail.notes,
+      text: applicationEmailText({ ...email, attachments: localEmail.attachments, notes: localEmail.notes }),
+      createdAt: at,
+      source: emailAttempt.ai ? 'ai_cv' : 'local_cv',
+    }),
+    status: 'draft',
+  });
+  const documents = [
+    { ...cvDoc, kind: 'tailored_cv' as const },
+    { ...letterDoc, kind: 'cover_letter' as const },
+    { ...emailDoc, kind: 'application_email' as const },
+  ];
+  const allAi = canAi && cvAttempt.ai && letterAttempt.ai && emailAttempt.ai;
+
+  return { documents, ai: allAi, warnings, provider: canAi ? llmConfig(u.id)?.label || null : null };
+});
+
+router.put('/api/jobs/:id/application-documents/:kind', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const kind = str(ctx.params.kind, 40);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0 || !['tailored_cv', 'cover_letter', 'application_answers', 'application_email'].includes(kind)) throw bad('Invalid document request');
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
+  const content = typeof ctx.body?.content === 'string' ? ctx.body.content : '';
+  if (!content || content.length > 120_000) throw bad('Document content is empty or too large');
+  return { document: savePacketVersion(db as any, { userId: u.id, jobId, kind: kind as any, content, status: 'draft' }) };
+});
+
+router.post('/api/jobs/:id/application-documents/:kind/:version/review', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const version = Number(ctx.params.version);
+  const kind = str(ctx.params.kind, 40);
+  const db = getDb();
+  const row = db.prepare('SELECT id FROM application_documents WHERE user_id = ? AND job_id = ? AND kind = ? AND version = ?').get(u.id, jobId, kind, version) as any;
+  if (!row) throw notFound('Document version not found');
+  const document = updatePacketStatus(db as any, u.id, jobId, row.id, 'reviewed');
+  return { document };
+});
+
+router.post('/api/jobs/:id/application-documents/:kind/:version/used', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const version = Number(ctx.params.version);
+  const kind = str(ctx.params.kind, 40);
+  const db = getDb();
+  const row = db.prepare('SELECT id, status FROM application_documents WHERE user_id = ? AND job_id = ? AND kind = ? AND version = ?').get(u.id, jobId, kind, version) as any;
+  if (!row) throw notFound('Document version not found');
+  if (row.status !== 'reviewed' && row.status !== 'used') throw bad('Review the document before marking it used');
+  return { document: updatePacketStatus(db as any, u.id, jobId, row.id, 'used') };
+});
+
+router.get('/api/jobs/:id/application-answers', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
+  const memory = db.prepare('SELECT key, answer, updated_at FROM answers WHERE user_id = ? ORDER BY key').all(u.id);
+  const documents = getPacketVersions(db as any, u.id, jobId).filter((d) => d.kind === 'application_answers');
+  return { memory, documents };
+});
+
+router.put('/api/jobs/:id/application-answers', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
+  const answers = Array.isArray(ctx.body?.answers) ? ctx.body.answers.slice(0, 40) : [];
+  if (answers.some((a: any) => typeof a?.question !== 'string' || typeof a?.answer !== 'string' || a.question.length > 500 || a.answer.length > 4000)) throw bad('Invalid application answers');
+  const content = JSON.stringify({ answers, createdAt: nowIso() });
+  return { document: savePacketVersion(db as any, { userId: u.id, jobId, kind: 'application_answers', content, status: 'draft' }) };
+});
+
+router.get('/api/jobs/:id/application-activity', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const db = getDb();
+  if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
+  return { activity: getApplicationActivity(db as any, u.id, jobId) };
+});
+
+router.post('/api/jobs/:id/application-reminders/:activityId/done', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const activityId = Number(ctx.params.activityId);
+  const db = getDb();
+  const reminder = db.prepare(`SELECT id FROM application_activity WHERE id = ? AND user_id = ? AND job_id = ? AND type = 'reminder'`).get(activityId, u.id, jobId) as any;
+  if (!reminder) throw notFound('Reminder not found');
+  const existing = db.prepare(`SELECT id FROM application_activity WHERE user_id = ? AND job_id = ? AND type = 'reminder_done' AND json_extract(payload, '$.reminderId') = ?`).get(u.id, jobId, activityId);
+  if (!existing) appendApplicationActivity(db as any, { userId: u.id, jobId, type: 'reminder_done' as any, occurredAt: nowIso(), payload: { reminderId: activityId } });
+  return { ok: true };
+});
+
+router.post('/api/jobs/:id/application-activity', (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const jobId = Number(ctx.params.id);
+  const type = str(ctx.body?.type, 20);
+  const occurredAt = str(ctx.body?.occurredAt, 40) || nowIso();
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
+  if (!/^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,3})?Z$/.test(occurredAt) || !Number.isFinite(Date.parse(occurredAt))) throw bad('Use a valid ISO timestamp');
+  const payload = ctx.body?.payload && typeof ctx.body.payload === 'object' ? ctx.body.payload : {};
+  const allowedTypes = ['applied', 'reply', 'note', 'interview', 'reminder', 'outcome'];
+  if (!allowedTypes.includes(type)) throw bad('Unknown activity type');
+  if (type === 'note' && (typeof payload.note !== 'string' || !payload.note.trim() || payload.note.length > 1000)) throw bad('A note is required (up to 1,000 characters)');
+  if (type === 'outcome' && !['offer', 'rejected', 'withdrawn'].includes(payload.outcome)) throw bad('Unknown application outcome');
+  if (type === 'reminder' && (typeof payload.label !== 'string' || payload.label.length > 200)) throw bad('Invalid reminder');
+  if (type === 'applied') {
+    const versions = Array.isArray(payload.documentVersionIds) ? payload.documentVersionIds.slice(0, 10) : [];
+    for (const id of versions) {
+      if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) throw bad('Invalid attached document version');
+      const doc = db.prepare('SELECT status FROM application_documents WHERE id = ? AND user_id = ? AND job_id = ?').get(Number(id), u.id, jobId) as any;
+      if (!doc || !['reviewed', 'used'].includes(doc.status)) throw bad('Only reviewed documents for this job can be attached');
+    }
+    payload.documentVersionIds = versions;
+  }
+  const activity = appendApplicationActivity(db as any, { userId: u.id, jobId, type: type as any, occurredAt, payload });
+  if (type === 'applied') {
+    const versions = Array.isArray(payload.documentVersionIds) ? payload.documentVersionIds.slice(0, 10) : [];
+    for (const id of versions) db.prepare(`UPDATE application_documents SET status = 'used' WHERE id = ? AND user_id = ? AND job_id = ? AND status = 'reviewed'`).run(Number(id), u.id, jobId);
+  }
+  if (type === 'applied' || type === 'outcome' || type === 'interview') {
+    const state = type === 'applied' ? 'applied' : type === 'interview' ? 'interview' : payload.outcome === 'withdrawn' ? 'dismissed' : payload.outcome;
+    db.prepare(`INSERT INTO user_jobs (user_id, job_id, state, updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id, job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`).run(u.id, jobId, state, nowIso());
+    db.prepare('INSERT INTO events (user_id, job_id, type, payload, created_at) VALUES (?,?,?,?,?)').run(u.id, jobId, 'state', JSON.stringify({ to: state, applicationActivityId: activity.id }), nowIso());
+  }
+  return { activity };
+});
+
+// ─── Documents: CV, letter, email ───────────────────────────────────────────
+
+/** The name a CV should carry: the account name, or the email local part. */
+function displayName(u: { name?: string | null; email: string }): string {
+  const name = String(u.name || '').trim();
+  if (name) return name;
+  return (u.email.split('@')[0] || 'Your name').replace(/[._-]+/g, ' ').trim() || 'Your name';
+}
+
+function sendPdf(ctx: any, pdf: Buffer, filename: string, download: boolean, cache = 'no-store') {
+  ctx.res.writeHead(200, {
+    'content-type': 'application/pdf',
+    'content-length': String(pdf.length),
+    'content-disposition': `${download ? 'attachment' : 'inline'}; filename="${filename}"`,
+    'cache-control': cache,
+  });
+  ctx.res.end(pdf);
+}
+
+/** A saved packet version, if the caller asked for one and it belongs to them. */
+function savedDocument(userId: number, jobId: number, kind: string, version: number | null) {
+  if (!version || !Number.isSafeInteger(version) || version <= 0) return null;
+  const row = getDb()
+    .prepare('SELECT content, version, created_at FROM application_documents WHERE user_id = ? AND job_id = ? AND kind = ? AND version = ?')
+    .get(userId, jobId, kind, version) as any;
+  return row || null;
+}
+
+function savedLetterText(userId: number, jobId: number, version: number | null): string | null {
+  const row = savedDocument(userId, jobId, 'cover_letter', version);
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.content);
+    if (parsed && typeof parsed.text === 'string') return parsed.text;
+  } catch {}
+  return typeof row.content === 'string' && row.content.trim() ? row.content : null;
+}
+
+router.get('/api/documents/themes', () => ({ themes: themeList(), default: DEFAULT_THEME }));
+
+/**
+ * The CV as a PDF. `version` renders the CV text a saved draft was built from, so
+ * downloading an old version gives back the document that was actually sent.
+ */
+router.get('/api/jobs/:id/documents/:kind/pdf', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const kind = str(ctx.params.kind, 40);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  if (!['tailored_cv', 'cover_letter'].includes(kind)) throw bad('Unknown document kind');
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text.trim()) throw bad('Add your CV in Profile first — there is nothing to render yet', 'no_cv');
+
+  const theme = str(ctx.query.get('theme') || '', 24) || undefined;
+  const version = Number(ctx.query.get('version') || 0) || null;
+  const download = ctx.query.get('download') === '1';
+
+  if (kind === 'cover_letter') {
+    const saved = savedLetterText(u.id, jobId, version);
+    const kit = db.prepare("SELECT content FROM kits WHERE user_id = ? AND job_id = ? AND kind = 'cover_letter'").get(u.id, jobId) as any;
+    const body = saved || (version ? '' : kit?.content) || '';
+    const payload = letterPayload({ profile, name: displayName(u), job, theme, body });
+    return sendPdf(ctx, payload.pdf, payload.filename, download);
+  }
+
+  const snapshot = savedDocument(u.id, jobId, 'tailored_cv', version);
+  const payload = resumePayload({
+    profile,
+    name: displayName(u),
+    job,
+    theme,
+    cvText: snapshot ? cvTextFromSnapshot(snapshot.content) || undefined : undefined,
+  });
+  return sendPdf(ctx, payload.pdf, payload.filename, download);
+});
+
+/** The same CV as HTML, for the preview pane before anything is downloaded. */
+router.get('/api/jobs/:id/documents/:kind/preview', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const kind = str(ctx.params.kind, 40);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  if (kind !== 'tailored_cv') throw bad('Only the CV has an HTML preview; letters and emails are PDF only');
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text.trim()) throw bad('Add your CV in Profile first', 'no_cv');
+  const theme = str(ctx.query.get('theme') || '', 24) || undefined;
+  const version = Number(ctx.query.get('version') || 0) || null;
+  const snapshot = savedDocument(u.id, jobId, 'tailored_cv', version);
+  const { html } = resumePreview({
+    profile,
+    name: displayName(u),
+    job,
+    theme,
+    cvText: snapshot ? cvTextFromSnapshot(snapshot.content) || undefined : undefined,
+  });
+  // The preview is meant to be framed by the app, so it allows same-origin framing.
+  ctx.res.setHeader('x-frame-options', 'SAMEORIGIN');
+  ctx.res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+  ctx.res.end(html);
+});
+
+/** Parse the generated PDF back and report what an ATS would see. */
+router.get('/api/jobs/:id/documents/:kind/ats', (ctx) => {
+  const u = requireUser(ctx);
+  const jobId = Number(ctx.params.id);
+  const kind = str(ctx.params.kind, 40);
+  if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
+  if (kind !== 'tailored_cv') throw bad('The ATS check applies to the CV');
+  const db = getDb();
+  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(jobId) as any;
+  if (!job) throw notFound();
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text.trim()) throw bad('Add your CV in Profile first', 'no_cv');
+  const theme = str(ctx.query.get('theme') || '', 24) || undefined;
+  const version = Number(ctx.query.get('version') || 0) || null;
+  const snapshot = savedDocument(u.id, jobId, 'tailored_cv', version);
+  const payload = resumePayload({
+    profile,
+    name: displayName(u),
+    job,
+    theme,
+    cvText: snapshot ? cvTextFromSnapshot(snapshot.content) || undefined : undefined,
+  });
+  return { report: payload.ats, theme: payload.theme.id, filename: payload.filename };
+});
+
+/** The CV without a posting: the file you keep on disk and send to recruiters. */
+router.get('/api/profile/resume/pdf', (ctx) => {
+  const u = requireUser(ctx);
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text.trim()) throw bad('Add your CV in Profile first', 'no_cv');
+  const theme = str(ctx.query.get('theme') || '', 24) || undefined;
+  const download = ctx.query.get('download') === '1';
+  const payload = resumePayload({ profile, name: displayName(u), theme });
+  return sendPdf(ctx, payload.pdf, payload.filename, download);
+});
+
+router.get('/api/profile/resume/ats', (ctx) => {
+  const u = requireUser(ctx);
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text.trim()) throw bad('Add your CV in Profile first', 'no_cv');
+  const theme = str(ctx.query.get('theme') || '', 24) || undefined;
+  const payload = resumePayload({ profile, name: displayName(u), theme });
+  return { report: payload.ats, theme: payload.theme.id, filename: payload.filename };
+});
+
+router.get('/api/answers', (ctx) => {
+  const u = requireUser(ctx);
+  return { answers: getDb().prepare('SELECT key, answer, updated_at FROM answers WHERE user_id = ? ORDER BY key').all(u.id) };
+});
+
+router.put('/api/answers/:key', (ctx) => {
+  const u = requireUser(ctx);
+  const key = str(ctx.params.key, 80).trim();
+  const answer = str(ctx.body?.answer, 4000);
+  if (!key || !answer.trim()) throw bad('A question and answer are required');
+  getDb()
+    .prepare(
+      `INSERT INTO answers (user_id, key, answer, updated_at) VALUES (?,?,?,?)
+       ON CONFLICT(user_id, key) DO UPDATE SET answer = excluded.answer, updated_at = excluded.updated_at`
+    )
+    .run(u.id, key, answer, nowIso());
+  return { ok: true };
+});
+
+// ─── Pipeline & stats ───────────────────────────────────────────────────────
+
+function statsFor(userId: number) {
+  const db = getDb();
+  const states = db
+    .prepare('SELECT state, COUNT(*) AS n FROM user_jobs WHERE user_id = ? GROUP BY state')
+    .all(userId) as any[];
+  const map: Record<string, number> = {};
+  for (const s of states) map[s.state] = Number(s.n);
+  const total = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
+  const fresh = (
+    db
+      .prepare('SELECT COUNT(*) AS n FROM jobs WHERE first_seen_at >= ?')
+      .get(new Date(Date.now() - 864e5).toISOString()) as any
+  ).n as number;
+  const fresh3d = (
+    db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE posted_at >= ?').get(new Date(Date.now() - 3 * 864e5).toISOString()) as any
+  ).n as number;
+  const withScore = (
+    db.prepare('SELECT COUNT(*) AS n FROM user_jobs WHERE user_id = ? AND score >= 55').get(userId) as any
+  ).n as number;
+  return {
+    total,
+    fresh24h: fresh,
+    fresh3d,
+    states: map,
+    saved: map.saved || 0,
+    applied: map.applied || 0,
+    interview: map.interview || 0,
+    offer: map.offer || 0,
+    strongMatches: withScore,
+    lastScan: setting('last_scan_at'),
+  };
+}
+
+router.get('/api/stats', (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const top = db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.posted_at, uj.score, uj.state
+         FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
+        WHERE uj.user_id = ? AND uj.score IS NOT NULL AND (uj.state IS NULL OR uj.state NOT IN ('dismissed','rejected'))
+        ORDER BY uj.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC LIMIT 6`
+    )
+    .all(u.id);
+  const runs = db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 5').all();
+  const recent = db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.posted_at, j.first_seen_at, uj.score, uj.state
+         FROM jobs j LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
+        ORDER BY j.first_seen_at DESC, j.id DESC LIMIT 4`
+    )
+    .all(u.id);
+  return { stats: statsFor(u.id), top, recent, runs, scan: scanProgress(), llm: llmEnabled() };
+});
+
+/**
+ * Auto-pilot, one step short of the send button — deliberately. For the top
+ * scored, non-vetoed postings with no letter yet, draft the letter locally
+ * from the CV and save it. Everything is then waiting in the Outbox for one
+ * human look. No model needed, no auto-submission, no account bans.
+ */
+router.post('/api/autopilot', async (ctx) => {
+  const u = requireUser(ctx);
+  const profile = loadProfile(u.id);
+  if (!profile.cv_text) throw bad('Upload your CV first — Auto-pilot writes from it, not from nothing', 'no_cv');
+  const limit = Math.min(40, Math.max(1, Number(ctx.body?.limit) || 20));
+  const db = getDb();
+  const targets = db
+    .prepare(
+      `SELECT j.* FROM jobs j
+         JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
+        WHERE uj.score >= 35 AND uj.vetoed = 0 AND (uj.state IS NULL OR uj.state = 'new' OR uj.state = 'saved')
+          AND NOT EXISTS (SELECT 1 FROM kits k WHERE k.user_id = ? AND k.job_id = j.id AND k.kind = 'cover_letter')
+        ORDER BY uj.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC LIMIT ?`
+    )
+    .all(u.id, u.id, limit) as any[];
+  let prepared = 0;
+  for (const job of targets) {
+    const content = draftLocalLetter(profile, job, { tone: 'direct', length: 'standard' });
+    db.prepare(
+      `INSERT INTO kits (user_id, job_id, kind, content, created_at) VALUES (?,?,?,?,?)
+       ON CONFLICT(user_id, job_id, kind) DO UPDATE SET content = excluded.content, created_at = excluded.created_at`
+    ).run(u.id, job.id, 'cover_letter', content, nowIso());
+    prepared++;
+  }
+  return { prepared, scanned: targets.length };
+});
+
+router.get('/api/pipeline', (ctx) => {
+  const u = requireUser(ctx);
+  const rows = getDb()
+    .prepare(
+      `${jobSelect(u.id)} WHERE uj.state IN ('saved','applied','interview','offer','rejected')
+        ORDER BY COALESCE(uj.score, -1) DESC, uj.updated_at DESC`
+    )
+    .all(u.id) as any[];
+  const by: Record<string, any[]> = { saved: [], applied: [], interview: [], offer: [], rejected: [] };
+  for (const r of rows) (by[r.state] ||= []).push(r);
+  // The outbox: letters drafted and waiting for one human look. Sending stays
+  // yours — automated submits are what get accounts banned.
+  const outbox = getDb()
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.canonical_url, j.apply_url, uj.state, uj.score,
+              k.content AS letter, k.created_at AS drafted_at
+         FROM kits k JOIN jobs j ON j.id = k.job_id
+         LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
+        WHERE k.user_id = ? AND k.kind = 'cover_letter' AND k.content != ''
+          AND COALESCE(uj.state, 'new') NOT IN ('applied','interview','offer','rejected')
+        ORDER BY k.created_at DESC LIMIT 50`
+    )
+    .all(u.id, u.id) as any[];
+  return { columns: by, total: rows.length, outbox };
+});
+
+router.get('/api/insights', (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const bySource = db
+    .prepare(
+      `SELECT j.source AS source,
+              COUNT(*) AS seen,
+              SUM(CASE WHEN uj.state = 'saved' THEN 1 ELSE 0 END) AS saved,
+              SUM(CASE WHEN uj.state IN ('applied','interview','offer','rejected') OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = ? AND aa.job_id = j.id AND aa.type = 'applied') THEN 1 ELSE 0 END) AS applied,
+              SUM(CASE WHEN uj.state IN ('interview','offer') OR EXISTS (SELECT 1 FROM application_activity ar WHERE ar.user_id = ? AND ar.job_id = j.id AND (ar.type IN ('reply','interview') OR (ar.type = 'outcome' AND json_extract(ar.payload, '$.outcome') = 'offer'))) THEN 1 ELSE 0 END) AS replied,
+              ROUND(AVG(CASE WHEN uj.score IS NOT NULL THEN uj.score END), 1) AS avg_score
+         FROM jobs j
+         LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
+        GROUP BY j.source ORDER BY applied DESC, seen DESC LIMIT 20`
+    )
+    .all(u.id, u.id, u.id) as any[];
+  const byCompany = db
+    .prepare(
+      `SELECT j.company, COUNT(*) AS applied FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
+        WHERE uj.user_id = ? AND (uj.state IN ('applied','interview','offer','rejected') OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = j.id AND aa.type = 'applied'))
+        GROUP BY j.company ORDER BY applied DESC LIMIT 10`
+    )
+    .all(u.id);
+  const funnel = db
+    .prepare(
+      `SELECT state, COUNT(*) AS n FROM user_jobs WHERE user_id = ? GROUP BY state`
+    )
+    .all(u.id);
+  // Close the loop by the words that name the role: titles, not boards, get you
+  // replies.
+  const appliedRows = db
+    .prepare(
+      `SELECT j.title, j.source, uj.score, uj.state,
+              EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = j.id AND aa.type = 'applied') AS has_application,
+              EXISTS (SELECT 1 FROM application_activity ar WHERE ar.user_id = uj.user_id AND ar.job_id = j.id AND (ar.type IN ('reply','interview') OR (ar.type = 'outcome' AND json_extract(ar.payload, '$.outcome') = 'offer'))) AS has_reply
+         FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
+        WHERE uj.user_id = ? AND (uj.state IN ('applied','interview','offer','rejected') OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = j.id AND aa.type = 'applied'))`
+    )
+    .all(u.id) as any[];
+  const titleBuckets = new Map<string, { sent: number; replied: number }>();
+  const bandBuckets = new Map<string, { sent: number; replied: number }>();
+  for (const r of appliedRows) {
+    const word = roleWordOf(r.title);
+    const t = titleBuckets.get(word) || { sent: 0, replied: 0 };
+    t.sent++;
+    if (r.has_reply || r.state === 'interview' || r.state === 'offer') t.replied++;
+    titleBuckets.set(word, t);
+    const band = Number(r.score) >= 75 ? '75+' : Number(r.score) >= 55 ? '55-74' : Number(r.score) >= 35 ? '35-54' : 'under 35';
+    const b = bandBuckets.get(band) || { sent: 0, replied: 0 };
+    b.sent++;
+    if (r.has_reply || r.state === 'interview' || r.state === 'offer') b.replied++;
+    bandBuckets.set(band, b);
+  }
+  const byTitle = [...titleBuckets.entries()]
+    .map(([word, v]) => ({ word, ...v }))
+    .sort((a, b) => b.sent - a.sent || b.replied - a.replied)
+    .slice(0, 8);
+  const order = ['75+', '55-74', '35-54', 'under 35'];
+  const byScore = order
+    .filter((b) => bandBuckets.has(b))
+    .map((b) => ({ band: b, ...bandBuckets.get(b)! }));
+  const health = db
+    .prepare(
+      `SELECT provider, label, group_name, last_ok_at, last_error, consecutive_failures, total_found, total_inserted,
+              ROUND(avg_ms) AS avg_ms
+         FROM provider_health
+        ORDER BY (consecutive_failures > 0) DESC, total_inserted DESC, provider`
+    )
+    .all();
+  const applications = applicationStats(db as any, u.id);
+  const dueReminders = db.prepare(`SELECT a.id, a.job_id, a.occurred_at, a.payload, j.title, j.company FROM application_activity a JOIN jobs j ON j.id = a.job_id WHERE a.user_id = ? AND a.type = 'reminder' AND NOT EXISTS (SELECT 1 FROM application_activity d WHERE d.user_id = a.user_id AND d.job_id = a.job_id AND d.type = 'reminder_done' AND json_extract(d.payload, '$.reminderId') = a.id) ORDER BY a.occurred_at LIMIT 30`).all(u.id);
+  return { bySource, byCompany, funnel, health, byTitle, byScore, stats: statsFor(u.id), applications, dueReminders };
+});
+
+// ─── Sources ────────────────────────────────────────────────────────────────
+
+router.get('/api/sources', (ctx) => {
+  requireUser(ctx);
+  const db = getDb();
+  const health = db
+    .prepare(
+      `SELECT provider, label, group_name, last_run_at, last_ok_at, last_error, consecutive_failures,
+              total_found, total_inserted, last_found, last_new, ROUND(avg_ms) AS avg_ms
+         FROM provider_health
+        ORDER BY (consecutive_failures > 0) DESC, (last_found > 0) DESC, provider`
+    )
+    .all() as any[];
+  const companies = db
+    .prepare(
+      `SELECT c.*, (SELECT COUNT(*) FROM jobs j WHERE j.source = c.ats AND j.company_norm = LOWER(REPLACE(c.name,' ','')) ) AS approx
+         FROM companies c ORDER BY c.name`
+    )
+    .all() as any[];
+  const catalog = ALL_PROVIDERS.map((p) => ({
+    id: p.id,
+    label: p.label,
+    group: p.group,
+    needsToken: p.needsToken,
+    note: p.note,
+    env: p.env || [],
+    // What the sweep would say right now, so the UI can explain a skip instead
+    // of leaving a row that has never run.
+    blockedOn: (p.env || []).filter((v) => !process.env[v]),
+  }));
+  return {
+    health,
+    companies,
+    catalog,
+    scan: scanProgress(),
+    runs: db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 15').all(),
+  };
+});
+
+router.post('/api/sources/companies', async (ctx) => {
+  const u = requireUser(ctx);
+  const db = getDb();
+  const bulk = str(ctx.body.urls, 20000).trim();
+
+  // One path for both shapes: a single careers URL, or a pasted list of them.
+  const lines = bulk
+    ? bulk.split(/[\r\n,]+/).map((l) => l.trim()).filter(Boolean).slice(0, 200)
+    : [str(ctx.body.url, 500).trim()];
+
+  type Ok = { name: string; ats: string; token: string; id: number };
+  const added: Ok[] = [];
+  const skipped: Array<{ input: string; reason: string }> = [];
+
+  for (const input of lines) {
+    const atsInput = lines.length === 1 ? str(ctx.body.ats, 40) : '';
+    const tokenInput = lines.length === 1 ? str(ctx.body.token, 200) : '';
+    let name = lines.length === 1 ? str(ctx.body.name, 120) : '';
+    let ats = atsInput;
+    let token = tokenInput;
+
+    if (input && (!ats || !token)) {
+      try {
+        const detected = await detectAts(input);
+        ats = ats || detected.ats;
+        token = token || detected.token;
+        name = name || detected.name;
+      } catch (e: any) {
+        skipped.push({ input, reason: e?.message || 'Could not read that page' });
+        continue;
+      }
+    }
+    if (!ats || !token) {
+      skipped.push({ input: input || '(empty)', reason: 'No ATS recognised' });
+      continue;
+    }
+    if (!ALL_PROVIDERS.some((p) => p.id === ats && p.needsToken)) {
+      skipped.push({ input, reason: `Unknown ATS: ${ats}` });
+      continue;
+    }
+    if (db.prepare('SELECT id FROM companies WHERE ats = ? AND token = ?').get(ats, token)) {
+      skipped.push({ input, reason: 'Already on the list' });
+      continue;
+    }
+    const info = db
+      .prepare('INSERT INTO companies (name, ats, token, careers_url, added_by, created_at) VALUES (?,?,?,?,?,?)')
+      .run(name || token, ats, token, input || null, u.id, nowIso());
+    added.push({ id: Number(info.lastInsertRowid), name: name || token, ats, token });
+  }
+
+  if (!added.length) {
+    const first = skipped[0];
+    if (lines.length === 1) throw bad(first?.reason || 'Give a careers URL, or an ATS and token');
+    throw new HttpError(422, skipped.map((s) => `${s.input}: ${s.reason}`).join(' · '), 'none_added');
+  }
+  return { added, skipped, company: added[0] };
+});
+
+
+router.delete('/api/sources/companies/:id', (ctx) => {
+  requireUser(ctx);
+  getDb().prepare('DELETE FROM companies WHERE id = ?').run(Number(ctx.params.id));
+  return { ok: true };
+});
+
+router.put('/api/sources/companies/:id', (ctx) => {
+  requireUser(ctx);
+  getDb()
+    .prepare('UPDATE companies SET enabled = ?, name = COALESCE(?, name) WHERE id = ?')
+    .run(ctx.body.enabled ? 1 : 0, ctx.body.name ? str(ctx.body.name, 120) : null, Number(ctx.params.id));
+  return { ok: true };
+});
+
+router.post('/api/scan', (ctx) => {
+  const u = requireUser(ctx);
+  const cooldown = 120_000;
+  const last = setting('last_manual_scan');
+  if (last && Date.now() - Date.parse(last) < cooldown && u.role !== 'admin') {
+    const wait = Math.ceil((cooldown - (Date.now() - Date.parse(last))) / 1000);
+    throw new HttpError(429, `A sweep just ran. Try again in ${wait}s.`, 'cooldown');
+  }
+  const scope = str(ctx.body?.scope || 'all', 40);
+  if (!['all', 'feeds'].includes(scope) && !ALL_PROVIDERS.some((p) => p.id === scope)) throw bad('Unknown sweep scope');
+  if (scanProgress().running) return { started: false, reason: 'A sweep is already running' };
+  setSetting('last_manual_scan', nowIso());
+  // The sweep runs in the background; the UI polls GET /api/scan for progress.
+  void runScan({ scope, triggeredBy: u.id }).catch((e) => console.error('[scan]', e));
+  return { started: true, scope };
+});
+
+router.get('/api/scan', (ctx) => {
+  requireUser(ctx);
+  return { scan: scanProgress() };
+});
+
+// ─── Import ─────────────────────────────────────────────────────────────────
+
+/**
+ * Pull a public dataset dump into the index. This is how a fresh install is
+ * useful on minute one, before a single board has answered: a few thousand
+ * postings, upserted through the same merger as a live sweep, so duplicates
+ * across sources collapse instead of piling up.
+ */
+router.post('/api/import', async (ctx) => {
+  requireAdmin(ctx);
+  const source = str(ctx.body?.source || ctx.body?.url || ctx.body?.path, 2000).trim();
+  if (!source) throw bad('Give a dataset URL, or a path on this server');
+  const limit = Math.max(1, Math.min(50_000, Number(ctx.body?.limit) || 5000));
+  const startedAt = Date.now();
+  const dataset = await readDataset({ source, limit });
+  const result = upsertMany(dataset.jobs, 'dataset');
+  setSetting('last_import_at', nowIso());
+  setSetting(
+    'last_import_summary',
+    JSON.stringify({ source, format: dataset.format, rows: dataset.rows, inserted: result.inserted, merged: result.merged })
+  );
+  return {
+    imported: result.inserted,
+    merged: result.merged,
+    rows: dataset.rows,
+    format: dataset.format,
+    bytes: dataset.bytes,
+    read: dataset.jobs.length,
+    ms: Date.now() - startedAt,
+  };
+});
+
+// ─── Settings ───────────────────────────────────────────────────────────────
+
+router.get('/api/settings', (ctx) => {
+  requireAdmin(ctx);
+  const cfg = llmConfig();
+  return {
+    llm: {
+      baseUrl: cfg?.baseUrl || setting('llm_base_url') || process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
+      model: cfg?.model || setting('llm_model') || process.env.LLM_MODEL || 'gpt-4o-mini',
+      hasKey: !!cfg,
+    },
+    scan: {
+      everyHours: Number(setting('scan_every_hours') || process.env.SCAN_EVERY_HOURS || 6),
+      pageCap: Number(setting('scan_page_cap') || process.env.SCAN_PAGE_CAP || 2000),
+    },
+    registration: registrationMode(),
+    lastImportAt: setting('last_import_at') || null,
+  };
+});
+
+router.put('/api/settings', (ctx) => {
+  requireAdmin(ctx);
+  const body = ctx.body || {};
+  if (body.llm && typeof body.llm === 'object') {
+    const baseUrl = str(body.llm.baseUrl, 300).trim();
+    const model = str(body.llm.model, 120).trim();
+    const apiKey = str(body.llm.apiKey, 500).trim();
+    if (baseUrl) setSetting('llm_base_url', baseUrl.replace(/\/$/, ''));
+    if (model) setSetting('llm_model', model);
+    // An empty key is "leave it alone", not "forget it": the form never shows
+    // the saved key, so resubmitting the rest of the form must not erase it.
+    if (apiKey) setSetting('llm_api_key', apiKey);
+  }
+  if (body.scan && typeof body.scan === 'object') {
+    const hours = Math.max(0, Math.min(168, Number(body.scan.everyHours) || 0));
+    const cap = Math.max(50, Math.min(5000, Number(body.scan.pageCap) || 2000));
+    setSetting('scan_every_hours', String(hours));
+    setSetting('scan_page_cap', String(cap));
+  }
+  return { ok: true, llm: llmEnabled() };
+});
+
+router.post('/api/llm/test', async (ctx) => {
+  requireAdmin(ctx);
+  return testModel();
+});
+
+/** Personal model connections. Every account can bring its own keys. */
+router.get('/api/ai/providers', (ctx) => {
+  const u = requireUser(ctx);
+  return { providers: publicProviders(u.id), enabled: llmEnabled(u.id) };
+});
+
+router.put('/api/ai/providers', (ctx) => {
+  const u = requireUser(ctx);
+  try {
+    const providers = saveProviders(u.id, ctx.body?.providers);
+    return { providers, enabled: providers.some((p) => p.enabled && p.hasKey) };
+  } catch (e: any) {
+    throw bad(e?.message || 'Could not save model connections');
+  }
+});
+
+router.post('/api/ai/test', async (ctx) => {
+  const u = requireUser(ctx);
+  const id = str(ctx.body?.id, 60).trim() || undefined;
+  try {
+    return await testModel(u.id, id);
+  } catch (error: any) {
+    throw new HttpError(502, error?.message || 'No connected model answered', 'ai_unavailable');
+  }
+});
+
+// ─── Admin ──────────────────────────────────────────────────────────────────
+
+router.get('/api/admin/users', (ctx) => {
+  requireAdmin(ctx);
+  const db = getDb();
+  const users = db
+    .prepare(
+      `SELECT u.id, u.email, u.name, u.role, u.created_at, u.last_seen_at,
+              (SELECT COUNT(*) FROM user_jobs WHERE user_id = u.id AND state = 'applied') AS applied
+         FROM users u ORDER BY u.id`
+    )
+    .all();
+  const invites = db
+    .prepare('SELECT code, created_by, created_at, used_by, used_at FROM invites ORDER BY created_at DESC')
+    .all();
+  return { users, invites };
+});
+
+router.post('/api/admin/invites', (ctx) => {
+  const admin = requireAdmin(ctx);
+  const code = randomToken(6).replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase();
+  getDb().prepare('INSERT INTO invites (code, created_by, created_at) VALUES (?,?,?)').run(code, admin.id, nowIso());
+  return { code };
+});
+
+router.delete('/api/admin/users/:id', (ctx) => {
+  const admin = requireAdmin(ctx);
+  const id = Number(ctx.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw bad('Invalid user id');
+  if (id === admin.id) throw bad('You cannot remove your own account');
+  const db = getDb();
+  const row = db.prepare('SELECT id, role FROM users WHERE id = ?').get(id) as any;
+  if (!row) throw notFound('User not found');
+  if (row.role === 'admin') {
+    const admins = Number((db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as any).n);
+    if (admins <= 1) throw bad('The last admin cannot be removed');
+  }
+  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  return { ok: true };
+});
+
+// ─── Application workspace: email, interview, outreach, negotiation ─────────
+
+function jobOr404(ctx: any) {
+  const id = Number(ctx.params.id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw bad('Invalid job id');
+  const job = getDb().prepare('SELECT * FROM jobs WHERE id = ?').get(id) as any;
+  if (!job) throw notFound();
+  return job;
+}
+
+/** The email the application travels in: subject, body, what to attach. */
+router.get('/api/jobs/:id/email', async (ctx) => {
+  const u = requireUser(ctx);
+  const job = jobOr404(ctx);
+  const profile = loadProfile(u.id);
+  const local = draftApplicationEmail(profile, job, { name: displayName(u) });
+  if (!llmEnabled(u.id) || !profile.cv_text.trim()) return { email: local, text: applicationEmailText(local), ai: false };
+  try {
+    const written = await draftApplicationEmailAi(job, profile, { name: displayName(u), userId: u.id });
+    const email = { ...local, ...written, attachments: local.attachments, notes: local.notes };
+    return { email, text: applicationEmailText(email), ai: true };
+  } catch (error: any) {
+    return { email: local, text: applicationEmailText(local), ai: false, warning: error?.message || 'AI email failed; the local draft is shown.' };
+  }
+});
+
+/** Questions that will be asked, the CV lines to build stories from, and a plan. */
+router.get('/api/jobs/:id/interview', (ctx) => {
+  const u = requireUser(ctx);
+  const job = jobOr404(ctx);
+  return { kit: buildInterviewKit(loadProfile(u.id), job) };
+});
+
+/** Who to write to (only contacts the posting actually names), and what to say. */
+router.get('/api/jobs/:id/outreach', (ctx) => {
+  const u = requireUser(ctx);
+  const job = jobOr404(ctx);
+  return { outreach: draftOutreach(loadProfile(u.id), job, { name: displayName(u) }) };
+});
+
+/** Offer arithmetic from the posting, the index's own salary rows, and your floor. */
+router.get('/api/jobs/:id/negotiation', (ctx) => {
+  const u = requireUser(ctx);
+  const job = jobOr404(ctx);
+  const db = getDb();
+  const company = String(job.company_norm || '');
+  const word = roleWordOf(job.title || '');
+  const seniority = ['principal', 'staff', 'senior', 'lead', 'junior'].find((s) => new RegExp(`\\b${s}\\b`, 'i').test(job.title || '')) || null;
+  const rows = db
+    .prepare(
+      `SELECT salary_min, salary_max, currency FROM jobs
+        WHERE salary_min IS NOT NULL AND salary_max IS NOT NULL
+          AND (company_norm = ? OR (title LIKE ? AND (? IS NULL OR title LIKE ?)))
+        LIMIT 400`
+    )
+    .all(company, `%${word}%`, seniority, seniority ? `%${seniority}%` : null) as any[];
+  return { negotiation: buildNegotiation(loadProfile(u.id), job, aggregateSalary(rows)) };
+});
+
+/** Applications with a follow-up that is due, or coming due. */
+router.get('/api/followups', (ctx) => {
+  const u = requireUser(ctx);
+  const within = Math.max(0, Math.min(60, Number(ctx.query.get('within') || 3)));
+  const all = followUpsFor(u.id);
+  return { followUps: all, due: all.filter((f) => f.dueInDays <= within) };
+});
+
+/**
+ * Is the posting still there? One request, cached on the row, and the answer
+ * is shown as a fact rather than implied by a stale "first seen" date.
+ */
+router.post('/api/jobs/:id/verify', async (ctx) => {
+  requireUser(ctx);
+  const job = jobOr404(ctx);
+  return { check: await verifyJob(Number(job.id)) };
+});
+
+router.post('/api/verify', async (ctx) => {
+  requireAdmin(ctx);
+  const { verifyJobs } = await import('./core/liveness.ts');
+  const limit = Math.max(1, Math.min(200, Number(ctx.body?.limit) || 25));
+  const onlyActive = ctx.body?.onlyActive !== false;
+  return { run: await verifyJobs({ limit, onlyActive }) };
+});
+
+/**
+ * Find a company's boards by name. The ATS endpoints are public, so this is a
+ * handful of requests rather than a scrape; with add:true the found boards go
+ * straight into the sweep list.
+ */
+router.post('/api/sources/discover', async (ctx) => {
+  const u = requireUser(ctx);
+  const query = str(ctx.body?.query, 300).trim();
+  if (!query) throw bad('Give a company name, a domain, or a careers URL');
+  const result = await discoverBoards(query);
+  // Searching is read-only, so anyone can look; adding a board changes what
+  // every scan fetches, so that stays with admins.
+  let added: Array<{ id: number; name: string; ats: string; token: string }> = [];
+  if (ctx.body?.add === true && result.found.length && u.role === 'admin') {
+    const db = getDb();
+    const insert = db.prepare(
+      `INSERT OR IGNORE INTO companies (name, ats, token, careers_url, created_at) VALUES (?,?,?,?,?)`
+    );
+    for (const board of result.found) {
+      const info = insert.run(board.name, board.ats, board.token, board.careersUrl, nowIso());
+      if (Number(info.lastInsertRowid) > 0) {
+        added.push({ id: Number(info.lastInsertRowid), name: board.name, ats: board.ats, token: board.token });
+      }
+    }
+  }
+  return { ...result, added };
+});
+
+export { router, bootstrapAdmin, ensureSeeded };
+export default router;

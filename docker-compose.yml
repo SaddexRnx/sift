@@ -1,0 +1,22 @@
+services:
+  sift:
+    build: .
+    container_name: sift
+    restart: unless-stopped
+    ports:
+      - "4173:4173"
+    volumes:
+      - sift-data:/data
+    environment:
+      # open | invite | closed — set to closed once your account exists.
+      REGISTRATION: open
+      # Creates the first admin on an empty database. Remove after first boot.
+      ADMIN_EMAIL: you@example.com
+      ADMIN_PASSWORD: change-this-password
+      # Set to true when behind an HTTPS reverse proxy.
+      SECURE_COOKIES: "false"
+      SCAN_EVERY_HOURS: "6"
+      SCAN_PAGE_CAP: "2000"
+
+volumes:
+  sift-data:

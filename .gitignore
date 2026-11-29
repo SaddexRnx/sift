@@ -1,0 +1,12 @@
+node_modules/
+data/
+.env
+web/dist/
+*.log
+.DS_Store
+.superpowers/
+*.db-shm
+*.db-wal
+.claude/
+.agents/
+.env.local
