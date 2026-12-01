@@ -21,6 +21,7 @@ const ProfilePage = lazy(() => import('./pages/Profile.tsx'));
 const SettingsPage = lazy(() => import('./pages/Settings.tsx'));
 const Onboarding = lazy(() => import('./pages/Onboarding.tsx'));
 const PublicJobs = lazy(() => import('./pages/PublicJobs.tsx'));
+const Updates = lazy(() => import('./pages/Updates.tsx'));
 const Install = lazy(() => import('./pages/Install.tsx'));
 
 type Me = {
@@ -88,7 +89,9 @@ export default function App() {
               ? tr('Posting')
               : path === '/install'
                 ? tr('Install Sift')
-                : 'Sift';
+                : path === '/updates'
+                  ? tr('Updates')
+                  : 'Sift';
       document.title = `${publicTitle} · Sift`;
       return;
     }
@@ -115,6 +118,9 @@ export default function App() {
     if (path === '/install') {
       return <Suspense fallback={<Splash />}><Install lang={lang} onLang={changeLanguage} /></Suspense>;
     }
+    if (path === '/updates') {
+      return <Suspense fallback={<Splash />}><Updates lang={lang} onLang={changeLanguage} /></Suspense>;
+    }
     if (path !== '/') return <Navigate to="/" replace />;
     return <Landing lang={lang} onLang={changeLanguage} registration={data?.registration} />;
   }
@@ -122,6 +128,7 @@ export default function App() {
   if (location.pathname === '/auth') return <Navigate to="/today" replace />;
   if (location.pathname === '/jobs') return <Navigate to="/feed" replace />;
   if (location.pathname === '/install') return <Navigate to="/today" replace />;
+  if (location.pathname === '/updates') return <Navigate to="/today" replace />;
 
   const ready = !!data.profileReady;
   if (!ready && location.pathname !== '/welcome' && location.pathname !== '/profile') {

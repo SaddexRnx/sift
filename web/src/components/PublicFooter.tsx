@@ -19,6 +19,7 @@ export default function PublicFooter() {
       <nav className='land-footer-links' aria-label={tr('Footer navigation')}>
         <Link to='/'>{tr('Home')}</Link>
         <Link to='/jobs'>{tr('Open roles')}</Link>
+        <Link to='/updates'>{tr('Updates')}</Link>
         <Link to='/install'>{tr('Install')}</Link>
         <a href='https://github.com/SaddexRnx/sift' target='_blank' rel='noreferrer noopener'>GitHub</a>
       </nav>

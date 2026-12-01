@@ -1,0 +1,147 @@
+import { useEffect, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { dfmt, tr } from '../i18n.ts';
+import { Icon } from '../ui.tsx';
+import PublicFooter from '../components/PublicFooter.tsx';
+import PublicHeader from '../components/PublicHeader.tsx';
+
+/**
+ * The public ledger of what shipped. One entry per version, newest first, and
+ * the honest third column: what was removed. The next version starts life as
+ * an empty entry at the top of this list; nothing ships unannounced.
+ *
+ * The copy is stored in English and passed through tr() at render time, not
+ * at module load — a language switch re-renders the whole page.
+ */
+type Entry = { kind: 'added' | 'changed' | 'fixed' | 'removed'; text: string };
+
+type Release = {
+  version: string;
+  date: string; // ISO date of the release commit
+  title: string;
+  deck: string;
+  entries: Entry[];
+};
+
+const RELEASES: Release[] = [
+  {
+    version: 'v2',
+    date: '2026-12-01',
+    title: 'Three boards join the index, no key required.',
+    deck: 'The crawl now reaches two national sources and one EU tech board directly from its own published data. Adapters: 28 → 31.',
+    entries: [
+      { kind: 'added', text: 'Bundesagentur für Arbeit — Germany’s largest job database, read with the developer key the office publishes itself. Detail text is fetched for the head of each sweep; the rest arrive as scored listing rows.' },
+      { kind: 'added', text: 'Jobs Every Hour — employer-direct listings as plain JSON feeds. The two headline feeds are read fresh on every sweep; a directory of 26,000 facet feeds passes through a rotating slice, so the whole directory is seen over a week.' },
+      { kind: 'added', text: 'NoFluffJobs — the EU tech board’s public search endpoint, with salary and seniority on the row. Monthly pay is annualized so it compares against every other posting in the index.' },
+      { kind: 'changed', text: 'The Sources health table tracks the three new feeds like every other adapter: last success, yield, latency, failure class.' },
+      { kind: 'changed', text: 'README and the doctor command report 31 adapters.' },
+      { kind: 'removed', text: 'Nothing. No adapter, setting or endpoint was withdrawn.' },
+    ],
+  },
+  {
+    version: 'v1',
+    date: '2026-11-29',
+    title: 'The first release: the posting, not the repost.',
+    deck: 'Everything the engine does today shipped in one piece: crawl, dedupe, score, and the desk that turns a posting into an application.',
+    entries: [
+      { kind: 'added', text: '31-source crawl: 11 ATS adapters queried per company (Greenhouse, Ashby, Lever, Workable, SmartRecruiters, Recruitee, Teamtailor, BambooHR, Breezy, Personio, Workday), 13 public feeds, JobTech open data, and Adzuna, Jooble and France Travail with a free key.' },
+      { kind: 'added', text: 'Rules-first scoring: five weighted dimensions, five gates that veto first, and the receipt on every job page — the rule that fired and the CV line behind a skill.' },
+      { kind: 'added', text: 'Cross-board dedupe you can audit: rows fold only when bodies are near-identical and titles share their words, and every source survives the merge.' },
+      { kind: 'added', text: 'Liveness per posting: expiry phrases in English, German and French, redirects and dropped posting ids; a dead link is marked gone, not left to rot.' },
+      { kind: 'added', text: 'The application workspace: tailored CV and cover letter as real PDFs written by the app, an ATS read-back of the exported file, the application email, the interview kit, the outreach note and the offer panel.' },
+      { kind: 'added', text: 'The desk: append-only pipeline, follow-up cadence on day 7, 14 and 30, reply rate per source in Insights, CSV and JSON import, and Scout re-checking every 30 seconds.' },
+      { kind: 'added', text: 'The public reading room at /jobs, the install manual, English and French written by hand, ten colorways in light and dark, and the ⌘K command palette.' },
+      { kind: 'removed', text: 'Nothing — there was nothing to remove yet.' },
+    ],
+  },
+];
+
+const GROUP_LABEL: Record<Entry['kind'], string> = {
+  added: 'Added',
+  changed: 'Changed',
+  fixed: 'Fixed',
+  removed: 'Removed',
+};
+
+function Group({ kind, items }: { kind: Entry['kind']; items: Entry[] }) {
+  if (!items.length) return null;
+  return (
+    <div className={`updates-group updates-${kind}`}>
+      <p className='updates-group-label'>{tr(GROUP_LABEL[kind])}</p>
+      <ul>
+        {items.map((entry, i) => <li key={i}>{tr(entry.text)}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+function Release({ release }: { release: Release }) {
+  const kinds = ['added', 'changed', 'fixed', 'removed'] as const;
+  return (
+    <section className='install-section' aria-label={`${release.version} — ${release.title}`}>
+      <header className='install-section-head'>
+        <span className='install-number'>{release.version}</span>
+        <div>
+          <p className='pub-kicker'><span className='pub-kicker-rule' aria-hidden='true' />{dfmt(release.date, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+          <h2>{tr(release.title)}</h2>
+        </div>
+      </header>
+      <div className='install-section-body'>
+        <p className='updates-deck'>{tr(release.deck)}</p>
+        {kinds.map((kind) => <Group key={kind} kind={kind} items={release.entries.filter((e) => e.kind === kind)} />)}
+      </div>
+    </section>
+  );
+}
+
+function Block({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section className='install-section'>
+      <header className='install-section-head'>
+        <span className='install-number' aria-hidden='true' />
+        <div>
+          <p className='pub-kicker'><span className='pub-kicker-rule' aria-hidden='true' />{label}</p>
+          {children}
+        </div>
+      </header>
+      <div className='install-section-body' />
+    </section>
+  );
+}
+
+export default function Updates({ lang, onLang }: { lang: string; onLang: (lang: string) => void }) {
+  useEffect(() => {
+    document.title = tr('Updates') + ' · Sift';
+  }, [lang]);
+
+  return (
+    <div className='landing public-page updates-page'>
+      <a className='skip-link' href='#main'>{tr('Skip to content')}</a>
+      <PublicHeader lang={lang} onLang={onLang} current='updates' />
+
+      <main className='pub-main updates-main' id='main' tabIndex={-1}>
+        <section className='updates-hero'>
+          <p className='pub-kicker'><span className='pub-kicker-rule' aria-hidden='true' />{tr('The changelog')}</p>
+          <h1>{tr('Every update,')}<br /><em>{tr('on the record.')}</em></h1>
+          <p className='updates-hero-deck'>
+            {tr('Sift is one shared crawl and ten private desks, and it moves in versions. When a version ships, this page says exactly what was added, what changed, and what was taken out — nothing silent, nothing buried in a commit message.')}
+          </p>
+          <div className='pub-actions'>
+            <a className='land-btn land-btn-primary' href='https://github.com/SaddexRnx/sift/releases' target='_blank' rel='noreferrer noopener'>{tr('Releases on GitHub')}<Icon name='external' size={14} /></a>
+            <Link className='land-btn land-btn-quiet' to='/install'>{tr('Install the current version')}<Icon name='arrow-right' size={15} /></Link>
+          </div>
+        </section>
+
+        <div className='updates-list'>
+          {RELEASES.map((release) => <Release key={release.version} release={release} />)}
+        </div>
+
+        <Block label={tr('The next one')}>
+          <p className='updates-next'>{tr('The next version is being written. When it ships, its entry goes at the top of this page — added, changed, removed — the same three columns, every time.')}</p>
+        </Block>
+      </main>
+
+      <PublicFooter />
+    </div>
+  );
+}
