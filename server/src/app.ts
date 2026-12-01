@@ -10,6 +10,7 @@ import {
 } from './auth.ts';
 import { loadProfile, saveProfile, withFacts } from './core/profile.ts';
 import { ghostOf, ghostNote, freshClause, roleWordOf, aggregateSalary, SALARY_FLOOR, SALARY_CEIL } from './core/ghost.ts';
+import { normCompany } from './core/normalize.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
 import { extractPdfText } from './core/pdf.ts';
 import { extractDocxText, extractPlainText } from './core/docx.ts';
@@ -21,6 +22,7 @@ import { detectAts, ALL_PROVIDERS } from './providers/index.ts';
 import { readDataset } from './providers/dataset.ts';
 import { enrichIfThin } from './providers/detail.ts';
 import { upsertMany } from './core/upsert.ts';
+import { snapshot } from './core/snapshot.ts';
 import { llmConfig, llmEnabled, deepScore, draftLetter, draftCvSummary, draftApplicationEmailAi, providerLabel, publicProviders, saveProviders, testModel } from './core/llm.ts';
 import { draftLocalLetter } from './core/tailor.ts';
 import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, isoDate, savePacketVersion, updatePacketStatus } from './core/application.ts';
@@ -287,7 +289,7 @@ router.get('/api/profile', (ctx) => {
   return { profile: loadProfile(u.id), ready: profileReady(loadProfile(u.id)) };
 });
 
-router.put('/api/profile', (ctx) => {
+router.put('/api/profile', async (ctx) => {
   const u = requireUser(ctx);
   const b = ctx.body || {};
   const profile = saveProfile(u.id, {
@@ -320,7 +322,7 @@ router.put('/api/profile', (ctx) => {
   // Facts are re-read from the text on every save, so the evidence a score
   // cites can never drift from the CV it claims to come from.
   const withFactsProfile = saveProfile(u.id, withFacts(profile));
-  const ranked = b.re_rank === false ? 0 : rankUser(u.id);
+  const ranked = b.re_rank === false ? 0 : await rankUser(u.id, { full: true });
   return {
     profile: withFactsProfile,
     ready: profileReady(withFactsProfile),
@@ -367,6 +369,42 @@ const HIDDEN_STATES = ['dismissed'];
 const PUBLIC_CACHE_TTL = 15_000;
 const publicCache = new Map<string, { at: number; value: any }>();
 
+// Set SIFT_TRACE=1 to print per-step timings for the heaviest reads.
+const traceOn = process.env.SIFT_TRACE === '1';
+function trace<T>(label: string, run: () => T): T {
+  if (!traceOn) return run();
+  const t0 = performance.now();
+  try {
+    return run();
+  } finally {
+    console.error(`[trace] ${label} ${(performance.now() - t0).toFixed(0)}ms`);
+  }
+}
+
+// The feed's "N results" per filter set. A count over 148k rows is cheap warm
+// and expensive cold, and the answer only changes when a sweep writes.
+const feedTotals = new Map<string, { at: number; n: number }>();
+// A save, a dismissal or a fresh score changes what the feed counts describe.
+// Drop the short copies instead of letting the user watch a stale number.
+function forgetFeed(userId?: number): void {
+  feedTotals.clear();
+  if (userId != null) insightsCache.delete(userId);
+}
+
+function feedTotal(key: string, load: () => number): number {
+  const hit = feedTotals.get(key);
+  if (hit && Date.now() - hit.at < 20_000) return hit.n;
+  const n = load();
+  if (feedTotals.size > 80) feedTotals.clear();
+  feedTotals.set(key, { at: Date.now(), n });
+  return n;
+}
+
+// Insights walks the whole corpus twice (per-source totals, per-company
+// applications). It is a dashboard, not a live feed: a 20-second copy keeps a
+// second visit instant without ever hiding work the person just did.
+const insightsCache = new Map<number, { at: number; value: any }>();
+
 // Some feeds hand us UTF-8 bytes already decoded as Windows-1252. Repair one
 // damaged run at a time; a real accent must never turn into a replacement
 // character, so a failed round-trip leaves that run untouched.
@@ -402,32 +440,15 @@ function publicCached<T>(key: string, load: () => T): T {
   return value;
 }
 
-function publicAggregate(db: any) {
-  return publicCached('aggregate', () => {
-    const open = (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any).n as number;
-    const jobs = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
-    const companies = (db.prepare('SELECT COUNT(DISTINCT company_norm) AS n FROM jobs').get() as any).n as number;
-    const sources = db.prepare("SELECT source AS id, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' GROUP BY source ORDER BY n DESC").all() as any[];
-    const facets = {
-      total: open,
-      countries: db.prepare("SELECT country AS code, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> '' GROUP BY country ORDER BY n DESC").all(),
-      cities: db.prepare("SELECT location, country, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND location IS NOT NULL AND location <> '' GROUP BY location, country ORDER BY n DESC LIMIT 300").all(),
-      seniorities: db.prepare("SELECT seniority, COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND seniority IS NOT NULL AND seniority <> '' GROUP BY seniority ORDER BY n DESC").all(),
-      remote: (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND remote = 1").get() as any).n as number,
-      salary: (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone' AND COALESCE(salary_max, salary_min, 0) > 0").get() as any).n as number,
-    };
-    return { jobs, open, companies, sources, facets };
-  });
+function publicAggregate(_db?: any) {
+  const s = snapshot();
+  return { jobs: s.jobs, open: s.open, companies: s.companies, sources: s.sources, facets: s.facets };
 }
 
 router.get('/api/public/stats', () => {
   const db = getDb();
-  const counts = publicCached('stats', () => ({
-    jobs: (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number,
-    open: (db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any).n as number,
-    sources: (db.prepare('SELECT COUNT(DISTINCT source) AS n FROM jobs').get() as any).n as number,
-    companies: (db.prepare('SELECT COUNT(DISTINCT company_norm) AS n FROM jobs').get() as any).n as number,
-  }));
+  const s = snapshot();
+  const counts = { jobs: s.jobs, open: s.open, sources: s.sourceCount, companies: s.companies };
   return { ...counts, lastScan: setting('last_scan_at'), generatedAt: nowIso() };
 });
 
@@ -567,6 +588,11 @@ router.get('/api/jobs', (ctx) => {
 
   const where: string[] = [];
   const params: any[] = [u.id];
+  // Set as soon as a filter touches a posting rather than the person's row.
+  let jobFiltered = false;
+  // A full-text filter hands back a bounded id set, so paging by score can be
+  // answered in one join; the index walk is only needed on an unfiltered corpus.
+  let ftsActive = false;
 
   if (q) {
     const terms = q
@@ -577,6 +603,8 @@ router.get('/api/jobs', (ctx) => {
       .map((t) => `"${t}"*`)
       .join(' AND ');
     if (terms) {
+      jobFiltered = true;
+      ftsActive = true;
       where.push('j.id IN (SELECT rowid FROM jobs_fts WHERE jobs_fts MATCH ?)');
       params.push(terms);
     }
@@ -586,42 +614,75 @@ router.get('/api/jobs', (ctx) => {
   // old code still treated index 0 as one and quietly dropped the scope.
   const stateStart = params.length;
   let stateIdx = -1;
+  // The same filters expressed on user_jobs alone, for the count fast path.
+  // Only valid while nothing here touches a posting.
+  const ujOnly: string[] = [];
+  const ujOnlyArgs: any[] = [];
+  let ujState = '';
+  const ujStateArgs: any[] = [];
   if (state === 'saved' || state === 'applied' || state === 'interview' || state === 'offer' || state === 'rejected' || state === 'dismissed') {
     stateIdx = where.length;
     where.push('uj.state = ?');
     params.push(state);
+    ujState = 'state = ?';
+    ujStateArgs.push(state);
   } else if (state === 'all') {
     // no state filter
   } else {
     stateIdx = where.length;
-    where.push(`(uj.state IS NULL OR uj.state NOT IN (${HIDDEN_STATES.map(() => '?').join(',')}))`);
-    params.push(...HIDDEN_STATES);
+    // "Hide what I dismissed" as NOT EXISTS rather than a predicate on the
+    // joined row. Same answer, but the join made SQLite abandon the date index
+    // and walk all 148k postings to keep 24 (0.7s warm, ten seconds cold).
+    where.push(
+      `NOT EXISTS (SELECT 1 FROM user_jobs uh WHERE uh.user_id = ? AND uh.job_id = j.id AND uh.state IN (${HIDDEN_STATES
+        .map(() => '?')
+        .join(',')}))`
+    );
+    params.push(u.id, ...HIDDEN_STATES);
+    ujState = `(state IS NULL OR state NOT IN (${HIDDEN_STATES.map(() => '?').join(',')}))`;
+    ujStateArgs.push(...HIDDEN_STATES);
   }
   const stateCount = params.length - stateStart;
   if (source) {
+    jobFiltered = true;
     where.push('EXISTS (SELECT 1 FROM job_sources js WHERE js.job_id = j.id AND js.provider = ?)');
     params.push(source);
   }
   // "Matched to my CV" means scored *and* not vetoed by a gate: a posting in
   // the wrong country or refusing sponsorship is not a match, however well the
   // words line up. It still exists — the Everything view shows it.
-  if (scope === 'cv') where.push('uj.score IS NOT NULL AND uj.vetoed = 0');
-  if (str(ctx.query.get('dismissed')) === 'hide') where.push("COALESCE(uj.state, '') <> 'dismissed'");
-  if (remote === '1') where.push('j.remote = 1');
-  else if (remote === '0') where.push('j.remote = 0');
+  if (scope === 'cv') {
+    where.push('uj.score IS NOT NULL AND uj.vetoed = 0');
+    ujOnly.push('score IS NOT NULL', 'vetoed = 0');
+  }
+  if (str(ctx.query.get('dismissed')) === 'hide') {
+    where.push("COALESCE(uj.state, '') <> 'dismissed'");
+    ujOnly.push("COALESCE(state, '') <> 'dismissed'");
+  }
+  if (remote === '1') {
+    jobFiltered = true;
+    where.push('j.remote = 1');
+  } else if (remote === '0') {
+    jobFiltered = true;
+    where.push('j.remote = 0');
+  }
   const seniority = str(ctx.query.get('seniority'), 30).toLowerCase();
   if ((SENIORITIES as readonly string[]).includes(seniority)) {
+    jobFiltered = true;
     where.push('j.seniority = ?');
     params.push(seniority);
   }
   const city = str(ctx.query.get('city'), 80).trim();
   if (city) {
+    jobFiltered = true;
     where.push('j.location LIKE ?');
     params.push(`%${city}%`);
   }
   if (minScore > 0) {
     where.push('COALESCE(uj.score, 0) >= ?');
     params.push(minScore);
+    ujOnly.push('COALESCE(score, 0) >= ?');
+    ujOnlyArgs.push(minScore);
   }
   const country = str(ctx.query.get('country'), 2).toUpperCase();
   // One country is the old URL shape; the Ledger filter rail sends a set.
@@ -631,19 +692,23 @@ router.get('/api/jobs', (ctx) => {
     .filter((c) => /^[A-Z]{2}$/.test(c))
     .slice(0, 30);
   if (countrySet.length) {
+    jobFiltered = true;
     where.push(`j.country IN (${countrySet.map(() => '?').join(',')})`);
     params.push(...countrySet);
   } else if (country) {
+    jobFiltered = true;
     where.push('j.country = ?');
     params.push(country);
   }
   const rawMinSalary = Number(ctx.query.get('minSalary') || 0);
   const minSalary = Number.isFinite(rawMinSalary) ? rawMinSalary : 0;
   if (minSalary > 0) {
+    jobFiltered = true;
     where.push('COALESCE(j.salary_max, j.salary_min, 0) >= ?');
     params.push(minSalary);
   }
   if (maxAge > 0) {
+    jobFiltered = true;
     where.push('j.first_seen_at >= ?');
     params.push(new Date(Date.now() - maxAge * 864e5).toISOString());
   }
@@ -660,19 +725,79 @@ router.get('/api/jobs', (ctx) => {
   const db = getDb();
   if (ctx.query.get('stale') === 'hide') {
     const fresh = freshClause();
+    jobFiltered = true;
     where.push(fresh.sql);
     params.push(fresh.param);
   }
+  // The join is only worth paying for when the query actually reads the
+  // person's row. A LEFT JOIN beside an ORDER BY on jobs is enough to make
+  // SQLite scan the whole corpus; without it, "newest first" is a 24-row walk
+  // down jobs_new.
+  const needsUj =
+    sort !== 'new' ||
+    scope === 'cv' ||
+    minScore > 0 ||
+    str(ctx.query.get('dismissed')) === 'hide' ||
+    ['saved', 'applied', 'interview', 'offer', 'rejected', 'dismissed'].includes(state);
+  const joinSql = needsUj
+    ? 'LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ?'
+    : '';
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const bindParams = needsUj ? params : params.slice(1);
   // Page first, decorate second. Sorting the full jobSelect (two correlated
   // source counts and the score join) made SQLite materialise a row for every
-  // posting just to keep 40. The id pass sorts 14k integers; only the page pays
-  // for the extra columns and source lookups.
-  const pageRows = db
-    .prepare(`SELECT j.id FROM jobs j
-      LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ?
-      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-      ORDER BY ${order} LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset) as Array<{ id: number }>;
+  // posting just to keep 40.
+  const wantsScore = sort !== 'new' && sort !== 'company' && sort !== 'salary';
+  let pageRows: Array<{ id: number }>;
+  if (wantsScore && !ftsActive) {
+    // A score lives in another table, so no index can answer "top 24 by score"
+    // for the filtered set on its own: sorting 148k postings to keep 24 took
+    // 2.5s warm. Walk the person's own score index instead and hydrate only the
+    // ids that survive the filters.
+    const scored = db.prepare(
+      'SELECT job_id AS id FROM user_jobs WHERE user_id = ? AND score IS NOT NULL ORDER BY score DESC LIMIT ? OFFSET ?'
+    );
+    const picked: Array<{ id: number; score: number; seen: string }> = [];
+    const need = offset + limit;
+    // 120 candidates per hop, not 400: each one is a random read of a fat job
+    // row, and a page of 40 almost never needs more than one hop.
+    const chunk = 120;
+    for (let start = 0; picked.length < need && start < 20_000; start += chunk) {
+      const ids = scored.all(u.id, chunk, start) as Array<{ id: number }>;
+      if (!ids.length) break;
+      const marks = ids.map(() => '?').join(',');
+      const rows = db
+        .prepare(`SELECT j.id, uj.score AS score, COALESCE(j.posted_at, j.first_seen_at) AS seen
+             FROM jobs j JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
+            WHERE ${where.length ? `${where.join(' AND ')} AND ` : ''}j.id IN (${marks})
+            ORDER BY uj.score DESC, seen DESC`)
+        .all(u.id, ...params.slice(1), ...ids.map((i) => i.id)) as Array<{ id: number; score: number; seen: string }>;
+      picked.push(...rows);
+      if (ids.length < chunk) break;
+    }
+    picked.sort((a, b) => b.score - a.score || String(b.seen).localeCompare(String(a.seen)));
+    // An unscored posting sorts as -1, so it lives after every scored one. The
+    // score index cannot walk that tail, and leaving it out made a saved job
+    // with no score vanish from its own list while the count said it was there.
+    if (scope !== 'cv' && picked.length < need) {
+      const tailOffset = Math.max(0, offset - picked.length);
+      const tail = db
+        .prepare(
+          `SELECT j.id FROM jobs j ${joinSql} ${whereSql ? `${whereSql} AND ` : 'WHERE '}uj.score IS NULL
+            ORDER BY ${order} LIMIT ? OFFSET ?`
+        )
+        .all(...bindParams, need - picked.length, tailOffset) as Array<{ id: number }>;
+      for (const row of tail) picked.push({ id: row.id, score: -1, seen: '' });
+    }
+    pageRows = picked.slice(offset, offset + limit).map((row) => ({ id: row.id }));
+  } else {
+    pageRows = db
+      .prepare(`SELECT j.id FROM jobs j
+        ${joinSql}
+        ${whereSql}
+        ORDER BY ${order} LIMIT ? OFFSET ?`)
+      .all(...bindParams, limit, offset) as Array<{ id: number }>;
+  }
   const pageIds = pageRows.map((r) => r.id);
   const byId = new Map<number, any>();
   if (pageIds.length) {
@@ -683,11 +808,46 @@ router.get('/api/jobs', (ctx) => {
     for (const row of selected) byId.set(Number(row.id), row);
   }
   const rows = pageIds.map((id) => byId.get(id)).filter(Boolean).map((r) => ({ ...r, ghost: ghostOf(r) }));
-  const total = (
-    db
-      .prepare(`SELECT COUNT(*) AS n FROM jobs j LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ? ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`)
-      .get(...params) as any
-  ).n as number;
+  // "N results" needs a count over the filtered set, and that is a full walk of
+  // the index — fine warm, seconds cold. The set only moves when a sweep writes,
+  // so a short per-filter cache turns every page but the first into a lookup.
+  const countKey = `${u.id}|${whereSql}|${JSON.stringify(params)}`;
+  const total = feedTotal(countKey, () => {
+    // A "matched to my CV" page with no posting filter is a question about this
+    // person's own rows only, so one covering index walk answers it. The join
+    // form read 29k random pages of the 60 MB card index — four seconds cold
+    // and worse while a sweep is writing.
+    const ujConds = [ujOnly, ujState ? [ujState] : []].flat();
+    if (scope === 'cv' && !jobFiltered) {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM user_jobs INDEXED BY uj_count WHERE user_id = ?${ujConds.length ? ` AND ${ujConds.join(' AND ')}` : ''}`
+        )
+        .get(u.id, ...ujOnlyArgs, ...ujStateArgs) as any;
+      return Number(row?.n || 0);
+    }
+    // The whole corpus minus the few rows this person hid. Counting the join
+    // form read the posting index and probed the person's rows 148k times —
+    // eight seconds on a cold cache.
+    if (scope !== 'cv' && !jobFiltered && !ujOnly.length && ujState.startsWith('(state IS NULL')) {
+      const plain = db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any;
+      const hidden = db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM user_jobs WHERE user_id = ? AND state IN (${HIDDEN_STATES.map(() => '?').join(',')})`
+        )
+        .get(u.id, ...HIDDEN_STATES) as any;
+      return Math.max(0, Number(plain?.n || 0) - Number(hidden?.n || 0));
+    }
+    if (scope !== 'cv' && !jobFiltered && !ujOnly.length && !ujState) {
+      return Number((db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any)?.n || 0);
+    }
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM jobs j ${joinSql} ${whereSql}`
+      )
+      .get(...bindParams) as any;
+    return Number(row?.n || 0);
+  });
 
   // Global counts: they describe the index, not the user, and only move when
   // a sweep writes. The shared short cache keeps every feed request from
@@ -706,56 +866,63 @@ router.get('/api/jobs', (ctx) => {
   // is filtering, so a country does not disappear the moment it is selected.
   // Global again means cacheable: the city group-by alone is ~0.8s on a full
   // index, and none of it changes between sweeps.
-  const facets = publicCached('feedFacets', () => ({
-    total: (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number,
-    countries: db
-      .prepare(
-        `SELECT country AS code, COUNT(*) AS n FROM jobs
-          WHERE country IS NOT NULL AND country <> '' GROUP BY country ORDER BY n DESC`
-      )
-      .all() as any[],
-    cities: db
-      .prepare(
-        `SELECT location, country, COUNT(*) AS n FROM jobs INDEXED BY jobs_place
-          WHERE location IS NOT NULL AND location <> '' GROUP BY location, country ORDER BY n DESC LIMIT 400`
-      )
-      .all() as any[],
-    seniorities: db
-      .prepare(
-        `SELECT seniority, COUNT(*) AS n FROM jobs
-          WHERE seniority IS NOT NULL AND seniority <> '' GROUP BY seniority ORDER BY n DESC`
-      )
-      .all() as any[],
-    remote: (db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE remote = 1').get() as any).n as number,
-    salary: (db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE COALESCE(salary_max, salary_min, 0) > 0').get() as any).n as number,
-  }));
+  const facets = snapshot().facets;
 
   // Per-state counts on the same filtered set minus the state filter, so the
   // segmented control shows where the postings actually are. Without it,
   // Inbox and All look identical when nothing is dismissed, and the filter
   // feels broken even when it is not.
   const base = stateIdx >= 0 ? where.filter((_, i) => i !== stateIdx) : where.slice();
-  // params[0] belongs to the LEFT JOIN, not to a where clause; the counts query
-  // binds that join itself, so it is dropped here too. The state params sit at
-  // stateStart - 1 in this sliced list.
-  const baseParams = params.slice(1);
-  if (stateIdx >= 0 && stateCount > 0) baseParams.splice(stateStart - 1, stateCount);
-  const countRows = db
-    .prepare(
-      `SELECT uj.state AS state, COUNT(*) AS n FROM jobs j
-        LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ?
-        ${base.length ? `WHERE ${base.join(' AND ')}` : ''} GROUP BY uj.state`
-    )
-    .all(u.id, ...baseParams) as any[];
   const counts: Record<string, number> = {};
-  let uncounted = 0;
-  for (const c of countRows) {
-    if (c.state) counts[c.state] = Number(c.n);
-    else uncounted = Number(c.n);
+  if (!jobFiltered) {
+    // No posting filter, so the segmented control is a question about this
+    // person's own rows plus however much of the corpus they have not scored.
+    // Counting it the generic way walked all 148k postings for a GROUP BY.
+    const ujConds = ujOnly.length ? ` AND ${ujOnly.join(' AND ')}` : '';
+    const rows = db
+      .prepare(`SELECT state, COUNT(*) AS n FROM user_jobs WHERE user_id = ?${ujConds} GROUP BY state`)
+      .all(u.id, ...ujOnlyArgs) as any[];
+    let owned = 0;
+    for (const c of rows) {
+      const key = c.state || 'new';
+      counts[key] = (counts[key] || 0) + Number(c.n);
+      owned += Number(c.n);
+    }
+    const universe =
+      scope === 'cv'
+        ? Number(
+            (
+              db
+                .prepare(
+                  `SELECT COUNT(*) AS n FROM user_jobs INDEXED BY uj_count WHERE user_id = ?${ujOnly.length ? ` AND ${ujOnly.join(' AND ')}` : ''}`
+                )
+                .get(u.id, ...ujOnlyArgs) as any
+            )?.n || 0
+          )
+        : snapshot().jobs;
+    counts.new = (counts.new || 0) + Math.max(0, universe - owned);
+  } else {
+    // params[0] belongs to the LEFT JOIN, not to a where clause; the counts
+    // query binds that join itself, so it is dropped here too. The state params
+    // sit at stateStart - 1 in this sliced list.
+    const baseParams = params.slice(1);
+    if (stateIdx >= 0 && stateCount > 0) baseParams.splice(stateStart - 1, stateCount);
+    const countRows = db
+      .prepare(
+        `SELECT uj.state AS state, COUNT(*) AS n FROM jobs j
+          LEFT JOIN user_jobs uj INDEXED BY uj_feed ON uj.job_id = j.id AND uj.user_id = ?
+          ${base.length ? `WHERE ${base.join(' AND ')}` : ''} GROUP BY uj.state`
+      )
+      .all(u.id, ...baseParams) as any[];
+    let uncounted = 0;
+    for (const c of countRows) {
+      if (c.state) counts[c.state] = Number(c.n);
+      else uncounted = Number(c.n);
+    }
+    // Scored-but-untouched rows are stored as 'new' now, so add the null bucket
+    // rather than replacing whatever the GROUP BY already counted.
+    counts.new = (counts.new || 0) + uncounted;
   }
-  // Scored-but-untouched rows are stored as 'new' now, so add the null bucket
-  // rather than replacing whatever the GROUP BY already counted.
-  counts.new = (counts.new || 0) + uncounted;
 
   return { jobs: rows, total, sources, counts, facets, hasMore: offset + rows.length < total };
 });
@@ -955,6 +1122,7 @@ router.post('/api/jobs/:id/state', (ctx) => {
     const activityType = state === 'applied' ? 'applied' : state === 'interview' ? 'interview' : state === 'offer' || state === 'rejected' ? 'outcome' : 'state';
     const activityPayload = state === 'offer' || state === 'rejected' ? { from: before?.state || null, outcome: state } : { from: before?.state || null, to: state };
     appendApplicationActivity(db as any, { userId: u.id, jobId: job.id, type: activityType, occurredAt: nowIso(), payload: activityPayload });
+    forgetFeed(u.id);
   }
   return { ok: true, state };
 });
@@ -1302,6 +1470,7 @@ router.post('/api/jobs/:id/application-activity', (ctx) => {
     const state = type === 'applied' ? 'applied' : type === 'interview' ? 'interview' : payload.outcome === 'withdrawn' ? 'dismissed' : payload.outcome;
     db.prepare(`INSERT INTO user_jobs (user_id, job_id, state, updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id, job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`).run(u.id, jobId, state, nowIso());
     db.prepare('INSERT INTO events (user_id, job_id, type, payload, created_at) VALUES (?,?,?,?,?)').run(u.id, jobId, 'state', JSON.stringify({ to: state, applicationActivityId: activity.id }), nowIso());
+    forgetFeed(u.id);
   }
   return { activity };
 });
@@ -1479,6 +1648,13 @@ router.put('/api/answers/:key', (ctx) => {
 
 // ─── Pipeline & stats ───────────────────────────────────────────────────────
 
+// Every page footer says "146,260 postings". The count comes from the index
+// snapshot, not from a COUNT over 146k rows on a disk that reads a megabyte a
+// second: a 15-second cache was still a ten-second stall every quarter minute.
+function totalJobs(): number {
+  return snapshot().jobs;
+}
+
 function statsFor(userId: number) {
   const db = getDb();
   const states = db
@@ -1486,15 +1662,12 @@ function statsFor(userId: number) {
     .all(userId) as any[];
   const map: Record<string, number> = {};
   for (const s of states) map[s.state] = Number(s.n);
-  const total = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
-  const fresh = (
-    db
-      .prepare('SELECT COUNT(*) AS n FROM jobs WHERE first_seen_at >= ?')
-      .get(new Date(Date.now() - 864e5).toISOString()) as any
-  ).n as number;
-  const fresh3d = (
-    db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE posted_at >= ?').get(new Date(Date.now() - 3 * 864e5).toISOString()) as any
-  ).n as number;
+  const snap = snapshot();
+  const total = snap.jobs;
+  // Counting "posted in the last three days" is a scan of posted_at across the
+  // whole table; the snapshot already has it.
+  const fresh = snap.fresh24h;
+  const fresh3d = snap.fresh3d;
   const withScore = (
     db.prepare('SELECT COUNT(*) AS n FROM user_jobs WHERE user_id = ? AND score >= 55').get(userId) as any
   ).n as number;
@@ -1515,23 +1688,38 @@ function statsFor(userId: number) {
 router.get('/api/stats', (ctx) => {
   const u = requireUser(ctx);
   const db = getDb();
-  const top = db
+  // Two steps, on purpose. Sorting the join asked SQLite to read all ~17k
+  // scored postings of the user (wide rows, descriptions included) to keep
+  // six, so the first Today load after a restart took seconds. The top scores
+  // come from the covering index first; only that shortlist is joined.
+  const top = trace('stats.top', () => db
     .prepare(
-      `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.posted_at, uj.score, uj.state
-         FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
-        WHERE uj.user_id = ? AND uj.score IS NOT NULL AND (uj.state IS NULL OR uj.state NOT IN ('dismissed','rejected'))
-        ORDER BY uj.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC LIMIT 6`
+      `WITH best AS (
+         SELECT job_id, score, state FROM user_jobs
+          WHERE user_id = ? AND score IS NOT NULL
+            AND (state IS NULL OR state NOT IN ('dismissed','rejected'))
+          ORDER BY score DESC, updated_at DESC LIMIT 200
+       )
+       SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.posted_at, best.score, best.state
+         FROM best JOIN jobs j ON j.id = best.job_id
+        ORDER BY best.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC LIMIT 6`
     )
-    .all(u.id);
-  const runs = db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 5').all();
-  const recent = db
-    .prepare(
-      `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.posted_at, j.first_seen_at, uj.score, uj.state
-         FROM jobs j LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
-        ORDER BY j.first_seen_at DESC, j.id DESC LIMIT 4`
-    )
-    .all(u.id);
-  return { stats: statsFor(u.id), top, recent, runs, scan: scanProgress(), llm: llmEnabled() };
+    .all(u.id));
+  const runs = trace('stats.runs', () => db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 5').all());
+  // Pick the four ids on the primary key first. Written as one statement the
+  // LEFT JOIN made SQLite scan the whole covering index in id order — 148k rows
+  // to keep four — which was a five-second block every time Today loaded cold.
+  const recentIds = trace('stats.recentIds', () =>
+    (db.prepare('SELECT id FROM jobs ORDER BY id DESC LIMIT 4').all() as Array<{ id: number }>).map((row) => row.id)
+  );
+  const recent = recentIds.length
+    ? trace('stats.recent', () =>
+        db
+          .prepare(`${jobSelect(u.id)} WHERE j.id IN (${recentIds.map(() => '?').join(',')}) ORDER BY j.id DESC`)
+          .all(u.id, ...recentIds)
+      )
+    : [];
+  return { stats: trace('stats.statsFor', () => statsFor(u.id)), top, recent, runs, scan: scanProgress(), llm: llmEnabled() };
 });
 
 /**
@@ -1548,11 +1736,15 @@ router.post('/api/autopilot', async (ctx) => {
   const db = getDb();
   const targets = db
     .prepare(
-      `SELECT j.* FROM jobs j
-         JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
-        WHERE uj.score >= 35 AND uj.vetoed = 0 AND (uj.state IS NULL OR uj.state = 'new' OR uj.state = 'saved')
-          AND NOT EXISTS (SELECT 1 FROM kits k WHERE k.user_id = ? AND k.job_id = j.id AND k.kind = 'cover_letter')
-        ORDER BY uj.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC LIMIT ?`
+      `WITH candidates AS (
+         SELECT uj.job_id, uj.score FROM user_jobs uj
+          WHERE uj.user_id = ? AND uj.score >= 35 AND uj.vetoed = 0
+            AND (uj.state IS NULL OR uj.state = 'new' OR uj.state = 'saved')
+            AND NOT EXISTS (SELECT 1 FROM kits k WHERE k.user_id = ? AND k.job_id = uj.job_id AND k.kind = 'cover_letter')
+          ORDER BY uj.score DESC LIMIT 300
+       )
+       SELECT j.* FROM candidates c JOIN jobs j ON j.id = c.job_id
+        ORDER BY c.score DESC, COALESCE(j.posted_at, j.first_seen_at) DESC LIMIT ?`
     )
     .all(u.id, u.id, limit) as any[];
   let prepared = 0;
@@ -1596,42 +1788,56 @@ router.get('/api/pipeline', (ctx) => {
 router.get('/api/insights', (ctx) => {
   const u = requireUser(ctx);
   const db = getDb();
+  const cached = insightsCache.get(u.id);
+  if (cached && Date.now() - cached.at < 20_000) return cached.value;
   // The per-user activity lives in tiny CTEs, so the 139k-row jobs table is
   // only probed by PK from the user's own rows — never one correlated EXISTS
   // per job, which made this endpoint take seconds on a full index.
-  const bySource = db
+  // Corpus-wide per-source totals already live in the snapshot, computed once
+  // when the sweep ends. What is left is this person's own rows: a few thousand
+  // id -> source lookups through a narrow index, instead of materialising all
+  // 155k (id, source) pairs on every visit.
+  const mineRows = db
     .prepare(
-      `WITH me AS (SELECT job_id, state, score FROM user_jobs WHERE user_id = ?),
-              applied AS (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND type = 'applied'),
-              reply AS (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND (type IN ('reply','interview') OR (type = 'outcome' AND json_extract(payload, '$.outcome') = 'offer'))),
-              -- job_id -> source from the narrow index: a sequential scan of
-              -- (source, rowid) pairs. Reading the wide jobs rows one by one
-              -- pulls every posting's full text from disk and took seconds.
-              src AS MATERIALIZED (SELECT rowid AS job_id, source FROM jobs INDEXED BY jobs_source),
-              sources AS (SELECT source, COUNT(*) AS seen FROM jobs GROUP BY source),
-              mine AS (
-                SELECT js.source AS source,
-                       SUM(CASE WHEN m.state = 'saved' THEN 1 ELSE 0 END) AS saved,
-                       SUM(CASE WHEN m.state IN ('applied','interview','offer','rejected') OR a.job_id IS NOT NULL THEN 1 ELSE 0 END) AS applied,
-                       SUM(CASE WHEN m.state IN ('interview','offer') OR r.job_id IS NOT NULL THEN 1 ELSE 0 END) AS replied,
-                       ROUND(AVG(CASE WHEN m.score IS NOT NULL THEN m.score END), 1) AS avg_score
-                  FROM me m
-                  JOIN src js ON js.job_id = m.job_id
-                  LEFT JOIN applied a ON a.job_id = m.job_id
-                  LEFT JOIN reply r ON r.job_id = m.job_id
-                 GROUP BY js.source
-              )
-        SELECT s.source AS source, s.seen AS seen,
-               COALESCE(m.saved, 0) AS saved, COALESCE(m.applied, 0) AS applied,
-               COALESCE(m.replied, 0) AS replied, m.avg_score
-          FROM sources s LEFT JOIN mine m ON m.source = s.source
-         ORDER BY applied DESC, seen DESC LIMIT 20`
+      `SELECT j.source AS source,
+              SUM(CASE WHEN m.state = 'saved' THEN 1 ELSE 0 END) AS saved,
+              SUM(CASE WHEN m.state IN ('applied','interview','offer','rejected') OR a.job_id IS NOT NULL THEN 1 ELSE 0 END) AS applied,
+              SUM(CASE WHEN m.state IN ('interview','offer') OR r.job_id IS NOT NULL THEN 1 ELSE 0 END) AS replied,
+              ROUND(AVG(CASE WHEN m.score IS NOT NULL THEN m.score END), 1) AS avg_score
+         FROM user_jobs m
+         JOIN jobs j INDEXED BY jobs_id_source ON j.id = m.job_id
+         LEFT JOIN (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND type = 'applied') a ON a.job_id = m.job_id
+         LEFT JOIN (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND (type IN ('reply','interview') OR (type = 'outcome' AND json_extract(payload, '$.outcome') = 'offer'))) r ON r.job_id = m.job_id
+        WHERE m.user_id = ? AND (m.score IS NOT NULL OR m.state IS NOT NULL)
+        GROUP BY j.source`
     )
     .all(u.id, u.id, u.id) as any[];
+  const mineBy = new Map<string, any>(mineRows.map((row: any) => [String(row.source), row]));
+  const bySource = snapshot()
+    .sources.map((s) => {
+      const mine = mineBy.get(s.id);
+      return {
+        source: s.id,
+        seen: s.n,
+        saved: Number(mine?.saved || 0),
+        applied: Number(mine?.applied || 0),
+        replied: Number(mine?.replied || 0),
+        avg_score: mine?.avg_score ?? null,
+      };
+    })
+    .sort((a, b) => b.applied - a.applied || b.seen - a.seen)
+    .slice(0, 20);
+  // Filter on the person's own rows first, then read the few postings that
+  // survive. Joining jobs before the filter pulled every one of this person's
+  // 57k rows — a 10 KB description each — and took twelve seconds cold.
+  const appliedIds = `SELECT uj.job_id AS job_id, uj.score AS score, uj.state AS state
+        FROM user_jobs uj
+       WHERE uj.user_id = ? AND (uj.state IN ('applied','interview','offer','rejected')
+             OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = uj.job_id AND aa.type = 'applied'))`;
   const byCompany = db
     .prepare(
-      `SELECT j.company, COUNT(*) AS applied FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
-        WHERE uj.user_id = ? AND (uj.state IN ('applied','interview','offer','rejected') OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = j.id AND aa.type = 'applied'))
+      `SELECT j.company, COUNT(*) AS applied
+         FROM (${appliedIds}) mine JOIN jobs j ON j.id = mine.job_id
         GROUP BY j.company ORDER BY applied DESC LIMIT 10`
     )
     .all(u.id);
@@ -1644,13 +1850,12 @@ router.get('/api/insights', (ctx) => {
   // replies.
   const appliedRows = db
     .prepare(
-      `SELECT j.title, j.source, uj.score, uj.state,
-              EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = j.id AND aa.type = 'applied') AS has_application,
-              EXISTS (SELECT 1 FROM application_activity ar WHERE ar.user_id = uj.user_id AND ar.job_id = j.id AND (ar.type IN ('reply','interview') OR (ar.type = 'outcome' AND json_extract(ar.payload, '$.outcome') = 'offer'))) AS has_reply
-         FROM user_jobs uj JOIN jobs j ON j.id = uj.job_id
-        WHERE uj.user_id = ? AND (uj.state IN ('applied','interview','offer','rejected') OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = uj.user_id AND aa.job_id = j.id AND aa.type = 'applied'))`
+      `SELECT j.title, j.source, mine.score, mine.state,
+              EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = ? AND aa.job_id = mine.job_id AND aa.type = 'applied') AS has_application,
+              EXISTS (SELECT 1 FROM application_activity ar WHERE ar.user_id = ? AND ar.job_id = mine.job_id AND (ar.type IN ('reply','interview') OR (ar.type = 'outcome' AND json_extract(ar.payload, '$.outcome') = 'offer'))) AS has_reply
+         FROM (${appliedIds}) mine JOIN jobs j ON j.id = mine.job_id`
     )
-    .all(u.id) as any[];
+    .all(u.id, u.id, u.id) as any[];
   const titleBuckets = new Map<string, { sent: number; replied: number }>();
   const bandBuckets = new Map<string, { sent: number; replied: number }>();
   for (const r of appliedRows) {
@@ -1683,7 +1888,10 @@ router.get('/api/insights', (ctx) => {
     .all();
   const applications = applicationStats(db as any, u.id);
   const dueReminders = db.prepare(`SELECT a.id, a.job_id, a.occurred_at, a.payload, j.title, j.company FROM application_activity a JOIN jobs j ON j.id = a.job_id WHERE a.user_id = ? AND a.type = 'reminder' AND NOT EXISTS (SELECT 1 FROM application_activity d WHERE d.user_id = a.user_id AND d.job_id = a.job_id AND d.type = 'reminder_done' AND json_extract(d.payload, '$.reminderId') = a.id) ORDER BY a.occurred_at LIMIT 30`).all(u.id);
-  return { bySource, byCompany, funnel, health, byTitle, byScore, stats: statsFor(u.id), applications, dueReminders };
+  const payload = { bySource, byCompany, funnel, health, byTitle, byScore, stats: statsFor(u.id), applications, dueReminders };
+  if (insightsCache.size > 20) insightsCache.clear();
+  insightsCache.set(u.id, { at: Date.now(), value: payload });
+  return payload;
 });
 
 // ─── Sources ────────────────────────────────────────────────────────────────
@@ -1691,6 +1899,13 @@ router.get('/api/insights', (ctx) => {
 router.get('/api/sources', (ctx) => {
   requireUser(ctx);
   const db = getDb();
+  // The catalog, the board page and the health table are identical for every
+  // user and only move when a sweep writes. A short shared copy keeps a visit
+  // from re-counting 60 boards (nine seconds on a busy disk).
+  const sQ = str(ctx.query.get('q'), 80).trim();
+  const sLimit = Math.min(200, Math.max(20, Math.floor(Number(ctx.query.get('limit') || 60)) || 60));
+  const sOffset = Math.max(0, Math.floor(Number(ctx.query.get('offset') || 0)) || 0);
+  return publicCached(`sources|${sQ}|${sLimit}|${sOffset}`, () => {
   const health = db
     .prepare(
       `SELECT provider, label, group_name, last_run_at, last_ok_at, last_error, consecutive_failures,
@@ -1699,18 +1914,30 @@ router.get('/api/sources', (ctx) => {
         ORDER BY (consecutive_failures > 0) DESC, (last_found > 0) DESC, provider`
     )
     .all() as any[];
+  // The board list is 15k rows: return one page plus a search, never the whole
+  // table. Each page row's posting count comes from the (source, company_norm)
+  // covering index; the old query read every wide job row of the ATS per board
+  // and blocked the event loop for minutes.
+  const q = str(ctx.query.get('q'), 80).trim();
+  const rawLimit = Number(ctx.query.get('limit') || 60);
+  const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(20, Math.floor(rawLimit))) : 60;
+  const rawOffset = Number(ctx.query.get('offset') || 0);
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+  const where = q ? 'WHERE c.name LIKE ? OR c.token LIKE ? OR c.ats LIKE ?' : '';
+  const params = q ? [`%${q}%`, `%${q}%`, `%${q}%`] : [];
+  const companyTotal = (db.prepare(`SELECT COUNT(*) AS n FROM companies c ${where}`).get(...params) as any).n as number;
   const companies = db
-    .prepare(
-      `SELECT c.*, (SELECT COUNT(*) FROM jobs j WHERE j.source = c.ats AND j.company_norm = LOWER(REPLACE(c.name,' ','')) ) AS approx
-         FROM companies c ORDER BY c.name`
-    )
-    .all() as any[];
+    .prepare(`SELECT c.* FROM companies c ${where} ORDER BY c.name LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset) as any[];
+  const approxStmt = db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE source = ? AND company_norm = ?');
+  for (const c of companies) c.approx = Number((approxStmt.get(c.ats, normCompany(c.name)) as any)?.n || 0);
   const catalog = ALL_PROVIDERS.map((p) => ({
     id: p.id,
     label: p.label,
     group: p.group,
     needsToken: p.needsToken,
     note: p.note,
+    disabled: !!p.disabled,
     env: p.env || [],
     // What the sweep would say right now, so the UI can explain a skip instead
     // of leaving a row that has never run.
@@ -1719,10 +1946,13 @@ router.get('/api/sources', (ctx) => {
   return {
     health,
     companies,
+    companyTotal,
+    page: { q, limit, offset },
     catalog,
     scan: scanProgress(),
     runs: db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 15').all(),
   };
+  });
 });
 
 router.post('/api/sources/companies', async (ctx) => {

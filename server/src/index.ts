@@ -24,14 +24,18 @@ process.on('unhandledRejection', (reason) => {
 
 const { router, bootstrapAdmin, ensureSeeded } = await import('./app.ts');
 const { resolveUser } = await import('./auth.ts');
-const { startScheduler } = await import('./core/scanner.ts');
+const { startScheduler, scanPhaseAt } = await import('./core/scanner.ts');
 const { getDb, setting } = await import('./db.ts');
+const { snapshot, refreshSnapshot } = await import('./core/snapshot.ts');
 
 const PORT = Number(process.env.PORT || 4173);
 const STATIC_DIR = resolve(process.cwd(), 'web/dist');
 
 getDb();
 ensureSeeded();
+// The facets on every page come from one stored row; loading it here keeps the
+// first request from paying for it.
+snapshot();
 
 const created = bootstrapAdmin();
 if (created) {
@@ -41,7 +45,37 @@ if (created) {
 router.setUserResolver((ctx) => resolveUser(ctx));
 startScheduler();
 
+// One thread serves every page, so a pause in the loop is a pause in the app.
+// Half a second is normal; a couple of seconds is a page that gave up. Log it
+// with the heap size, so "it froze for ten seconds" has a timestamp and a cause
+// instead of a shrug. Set SIFT_LAG_MS=0 to silence it.
+const lagLimit = Number(process.env.SIFT_LAG_MS ?? 1500);
+if (lagLimit > 0) {
+  let last = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    const drift = now - last - 500;
+    if (drift >= lagLimit) {
+      const heap = Math.round(process.memoryUsage().heapUsed / 1048576);
+      const phase = scanPhaseAt(last);
+      console.log(`[lag] event loop blocked ${drift}ms (heap ${heap}MB, ${phase})`);
+    }
+    last = now;
+  }, 500).unref();
+}
+
 const { port } = await router.listen(PORT);
+// A sweep that died mid-run leaves the stored counts behind (an interrupted
+// import is not a scan end). Refresh them a little after boot — not during it,
+// and not while the first page is loading — so Today does not keep showing the
+// index as it was before that sweep.
+setTimeout(() => {
+  try {
+    refreshSnapshot();
+  } catch (err) {
+    console.error('snapshot refresh failed:', err);
+  }
+}, 20_000).unref();
 const db = getDb();
 const jobs = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n;
 const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as any).n;

@@ -27,6 +27,8 @@ export type Provider = {
   /** Environment variables this provider needs; skipped (not failed) without them. */
   env?: string[];
   note?: string;
+  /** Retired upstream: kept in the registry so the row still explains itself. */
+  disabled?: boolean;
   fetch(ctx: ProviderCtx): Promise<JobInput[]>;
 };
 

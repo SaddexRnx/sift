@@ -6,8 +6,9 @@
  * health, and finally re-ranks each user who has a profile. Progress lives in
  * memory so the UI can follow it without polling the database.
  */
-import { getDb, nowIso, setting, setSetting, prune } from '../db.ts';
+import { getDb, nowIso, setting, setSetting, prune, withBusyRetry } from '../db.ts';
 import { upsertMany } from './upsert.ts';
+import { scheduleSnapshot } from './snapshot.ts';
 import type { JobInput } from './upsert.ts';
 import { PROVIDERS_BY_ID, ALL_PROVIDERS, seedCompanies } from '../providers/index.ts';
 import { loadProfile } from './profile.ts';
@@ -79,21 +80,62 @@ export function ensureSeeded() {
   setSetting('seeded', nowIso());
 }
 
+/** Give the HTTP server a turn between two heavy synchronous DB operations. */
+const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * The server has one thread: a synchronous write longer than a few hundred
+ * milliseconds is a frozen page. Set SIFT_SLOW_MS=300 to make the sweep say out
+ * loud which step crossed the line, instead of guessing from request timings.
+ */
+const slowLimit = Number(process.env.SIFT_SLOW_MS || 0);
+
+// What the sweep is doing right now. The lag watchdog in index.ts prints it, so
+// a frozen second has a name ("fetch+parse Himalayas") instead of a guess.
+const phases: Array<{ at: number; phase: string }> = [{ at: Date.now(), phase: 'idle' }];
+function setPhase(phase: string): void {
+  if (phase === phases[phases.length - 1].phase) return;
+  phases.push({ at: Date.now(), phase });
+  if (phases.length > 60) phases.shift();
+}
+/** The phase that was running at `at` — a block began before the timer fired. */
+export function scanPhaseAt(at: number): string {
+  let phase = 'idle';
+  for (const entry of phases) if (entry.at <= at + 5) phase = entry.phase;
+  return phase;
+}
+function slow(label: string, startedAt: number): void {
+  const ms = Date.now() - startedAt;
+  if (slowLimit && ms >= slowLimit) console.log(`[slow] ${label} ${ms}ms`);
+}
+
 function limitPerProvider(): number {
   return Math.max(50, Math.min(5000, Number(process.env.SCAN_PAGE_CAP || setting('scan_page_cap') || 2000)));
 }
 
-function recordHealth(provider: string, ok: boolean, found: number, inserted: number, ms: number, error?: string) {
+function recordHealth(
+  provider: string,
+  ok: boolean,
+  found: number,
+  inserted: number,
+  ms: number,
+  error?: string,
+  sweepTotals?: { found: number; inserted: number }
+) {
   const db = getDb();
   if (ok) {
     db.prepare(
       `UPDATE provider_health SET last_run_at = ?, last_ok_at = ?, last_error = NULL,
         consecutive_failures = 0,
         total_found = total_found + ?, total_inserted = total_inserted + ?,
-        last_found = last_found + ?, last_new = last_new + ?,
+        last_found = ?, last_new = ?,
         avg_ms = CASE WHEN avg_ms = 0 THEN ? ELSE (avg_ms * 3 + ?) / 4 END
        WHERE provider = ?`
-    ).run(nowIso(), nowIso(), found, inserted, found, inserted, Math.round(ms), Math.round(ms), provider);
+    ).run(
+      nowIso(), nowIso(), found, inserted,
+      sweepTotals?.found ?? found, sweepTotals?.inserted ?? inserted,
+      Math.round(ms), Math.round(ms), provider
+    );
   } else {
     db.prepare(
       `UPDATE provider_health SET last_run_at = ?, last_error = ?, consecutive_failures = consecutive_failures + 1
@@ -152,6 +194,13 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
     for (const p of ALL_PROVIDERS) {
       if (scope !== 'all' && scope !== 'feeds' && scope !== p.id) continue;
       if (scope === 'feeds' && p.group !== 'feed') continue;
+      if (p.disabled) {
+        db.prepare(
+          `UPDATE provider_health SET last_run_at = ?, last_error = ?, consecutive_failures = 0,
+             last_found = 0, last_new = 0 WHERE provider = ?`
+        ).run(nowIso(), p.note || 'Retired upstream', p.id);
+        continue;
+      }
       const missing = (p.env || []).filter((v) => !process.env[v]);
       if (missing.length) {
         db.prepare(
@@ -168,10 +217,12 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
 
     progress.providersTotal = targets.length;
 
-    // Per-sweep counters start clean; the lifetime totals are kept separately.
     // A provider with eight company boards is one line in the UI, so the counts
-    // accumulate across its boards instead of showing whichever ran last.
-    db.prepare('UPDATE provider_health SET last_found = 0, last_new = 0').run();
+    // accumulate across its boards. They are written when the last board of
+    // that provider finishes instead of zeroing every row up front: a sweep
+    // that dies halfway must not leave the whole Sources table reading "0".
+    const sweepFound = new Map<string, number>();
+    const sweepNew = new Map<string, number>();
 
     // Feeds and boards interleave; the fetch layer handles per-host politeness.
     const concurrency = Math.max(1, Math.min(12, Number(process.env.SCAN_CONCURRENCY || 6)));
@@ -182,26 +233,60 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
       progress.current = label;
       const t0 = Date.now();
       try {
+        setPhase(`fetch+parse ${label}`);
+        const tFetch = Date.now();
         const jobs = await provider.fetch({
           company,
           limit: limitPerProvider(),
           detailCap: Number(setting('detail_cap') || 80),
         });
+        slow(`fetch+parse ${label} ${jobs.length} rows`, tFetch);
+        // The write below is synchronous and can take a second on a board with
+        // thousands of postings. Let queued page requests through first, or a
+        // sweep turns the whole app into a white screen.
+        await yieldLoop();
         progress.found += jobs.length;
         let inserted = 0;
         let merged = 0;
         if (jobs.length) {
-          const res = upsertMany(jobs as JobInput[], providerId);
-          inserted = res.inserted;
-          merged = res.merged;
+          // Write in short slices with a breather between them. One feed can
+          // hand back 700 postings; upserting them in a single synchronous
+          // call froze every page for seconds while the sweep ran.
+          const step = Math.max(10, Math.min(250, Number(process.env.UPSERT_CHUNK || 25)));
+          for (let at = 0; at < jobs.length; at += step) {
+            const slice = jobs.slice(at, at + step);
+            // Another process (a CLI sweep, a backup) can hold the writer for
+            // a moment; retry instead of recording a whole board as failed.
+            setPhase(`upsert ${providerId}`);
+            const tWrite = Date.now();
+            const res = await withBusyRetry(() => upsertMany(slice as JobInput[], providerId));
+            slow(`upsert ${providerId} ${slice.length} rows`, tWrite);
+            inserted += res.inserted;
+            merged += res.merged;
+            await yieldLoop();
+          }
         }
+        await yieldLoop();
         progress.inserted += inserted;
         progress.duplicates += merged;
-        recordHealth(providerId, true, jobs.length, inserted, Date.now() - t0);
+        const foundSoFar = (sweepFound.get(providerId) || 0) + jobs.length;
+        const newSoFar = (sweepNew.get(providerId) || 0) + inserted;
+        sweepFound.set(providerId, foundSoFar);
+        sweepNew.set(providerId, newSoFar);
+        recordHealth(providerId, true, jobs.length, inserted, Date.now() - t0, undefined, {
+          found: foundSoFar,
+          inserted: newSoFar,
+        });
       } catch (e: any) {
         progress.errors++;
         progress.lastError = `${label}: ${e?.message || e}`;
         recordHealth(providerId, false, 0, 0, Date.now() - t0, e?.message || String(e));
+        // A board the ATS itself says does not exist is stale directory data.
+        // Retrying it every rotation only fills the log; switching it off keeps
+        // the row, and the Sources page can turn it back on.
+        if (company?.id && /HTTP (404|410)\b/.test(String(e?.message || ''))) {
+          db.prepare('UPDATE companies SET enabled = 0 WHERE id = ?').run(company.id);
+        }
       } finally {
         // Mark the attempt, not only the success: a board that has gone dark
         // must not sit at the head of the queue on every sweep.
@@ -213,9 +298,21 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
     });
 
     progress.current = 'ranking';
-    if (opts.rank !== false) rankAllUsers();
+    if (opts.rank !== false) await rankAllUsers();
 
-    prune(Number(setting('prune_days') || 45));
+    // Pruning scans the whole index; once a day is plenty, and never in the
+    // first minutes of a sweep where it competes with the writing pages.
+    const lastPrune = setting('last_prune_at');
+    if (!lastPrune || Date.now() - Date.parse(lastPrune) > 864e5) {
+      progress.current = 'pruning';
+      await yieldLoop();
+      try {
+        await prune(Number(setting('prune_days') || 45));
+        setSetting('last_prune_at', nowIso());
+      } catch (e: any) {
+        console.error('[prune]', e?.message || e);
+      }
+    }
     db.prepare(
       `UPDATE runs SET finished_at = ?, status = ?, found = ?, inserted = ?, duplicates = ?, errors = ?, detail = ?
        WHERE id = ?`
@@ -230,6 +327,9 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
       runId
     );
     setSetting('last_scan_at', nowIso());
+    // The facet counts only move when postings arrive, so the sweep is the one
+    // sensible moment to recompute them — never inside a page request.
+    scheduleSnapshot();
     return { started: true };
   } catch (e: any) {
     db.prepare('UPDATE runs SET finished_at = ?, status = ?, detail = ? WHERE id = ?').run(
@@ -250,11 +350,14 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
  * Score every recent posting for every user with a usable profile.
  * Bounded: the newest N postings only, so a 100k-row index stays instant.
  */
-export function rankAllUsers(): number {
+export async function rankAllUsers(): Promise<number> {
   const db = getDb();
   const users = db.prepare('SELECT id FROM users').all() as Array<{ id: number }>;
   let written = 0;
-  for (const u of users) written += rankUser(u.id);
+  for (const u of users) {
+    written += await rankUser(u.id);
+    await yieldLoop();
+  }
   return written;
 }
 
@@ -265,18 +368,24 @@ export function rankAllUsers(): number {
  * ranking, not the whole instance's — on a shared server that difference is
  * seconds of a blocked request.
  */
-export function rankUser(userId: number): number {
+export async function rankUser(userId: number, opts: { full?: boolean } = {}): Promise<number> {
   const db = getDb();
   let written = 0;
   const rankLimit = Number(setting('rank_limit') || 4000);
   {
     const profile = loadProfile(userId);
     if (!profileReady(profile)) return 0;
-    const jobs = db
-      .prepare(
-        `SELECT * FROM jobs WHERE last_seen_at > ? ORDER BY id DESC LIMIT ?`
-      )
-      .all(new Date(Date.now() - 60 * 864e5).toISOString(), rankLimit) as any[];
+    // A sweep only has to score what changed since this person was last
+    // scored. Re-scoring the full window every six hours burned minutes of
+    // CPU for nothing and starved the pages while it ran. A profile edit does
+    // ask for the full pass, because every score is now stale.
+    //
+    // Read and score in pages, not one shoot. Pulling 4000 rows with their
+    // descriptions in a single statement read tens of megabytes and froze the
+    // server for seconds before the first score was even written; paging by id
+    // keeps every synchronous step small. The keyset (id < cursor) survives the
+    // fact that scoring a row removes it from the "not yet scored" set.
+    const sinceIso = new Date(Date.now() - 60 * 864e5).toISOString();
 
     const existing = new Map<number, string>();
     for (const row of db.prepare('SELECT job_id, state FROM user_jobs WHERE user_id = ?').all(userId) as any[]) {
@@ -284,31 +393,65 @@ export function rankUser(userId: number): number {
     }
 
     const upsert = db.prepare(
-      `INSERT INTO user_jobs (user_id, job_id, state, score, score_json, vetoed, updated_at)
-       VALUES (?,?,?,?,?,?,?)
+      `INSERT INTO user_jobs (user_id, job_id, state, score, score_json, vetoed, scored_hash, updated_at)
+       VALUES (?,?,?,?,?,?,?,?)
        ON CONFLICT(user_id, job_id) DO UPDATE SET score = excluded.score, score_json = excluded.score_json,
-         vetoed = excluded.vetoed, updated_at = excluded.updated_at`
+         vetoed = excluded.vetoed, scored_hash = excluded.scored_hash, updated_at = excluded.updated_at`
     );
 
-    db.exec('BEGIN');
-    try {
-      for (const job of jobs) {
-        // Never overwrite a human decision's row state; only refresh the score.
-        const verdict = scoreJob(job, profile);
-        upsert.run(
-          userId,
-          job.id,
-          existing.get(Number(job.id)) || 'new',
-          verdict.score,
-          JSON.stringify(verdict),
-          verdict.gates.some((g) => g.status === 'fail') ? 1 : 0,
-          nowIso()
+    // Score in short transactions. One 4000-row transaction held the writer
+    // for seconds and made every other page wait for the sweep to finish.
+    const page = Math.max(20, Math.min(400, Number(process.env.RANK_CHUNK || 60)));
+    const pick = opts.full
+      ? db.prepare('SELECT * FROM jobs WHERE last_seen_at > ? AND id < ? ORDER BY id DESC LIMIT ?')
+      : db.prepare(
+          `SELECT j.* FROM jobs j
+            WHERE j.last_seen_at > ? AND j.id < ?
+              AND NOT EXISTS (
+                SELECT 1 FROM user_jobs uj
+                 WHERE uj.user_id = ? AND uj.job_id = j.id AND uj.scored_hash = j.description_hash
+              )
+            ORDER BY j.id DESC LIMIT ?`
         );
-        written++;
+    // Above any id this index will ever reach, and an integer literal so the
+    // range scan stays on the integer comparison.
+    let cursor = 2_000_000_000;
+    let remaining = rankLimit;
+    while (remaining > 0) {
+      const take = Math.min(page, remaining);
+      const rows = (
+        opts.full
+          ? pick.all(sinceIso, cursor, take)
+          : pick.all(sinceIso, cursor, userId, take)
+      ) as any[];
+      if (!rows.length) break;
+      cursor = Number(rows[rows.length - 1].id);
+      remaining -= rows.length;
+      setPhase(`rank user ${userId}`);
+      const tPage = Date.now();
+      db.exec('BEGIN');
+      try {
+        for (const job of rows) {
+          // Never overwrite a human decision's row state; only refresh the score.
+          const verdict = scoreJob(job, profile);
+          upsert.run(
+            userId,
+            job.id,
+            existing.get(Number(job.id)) || 'new',
+            verdict.score,
+            JSON.stringify(verdict),
+            verdict.gates.some((g) => g.status === 'fail') ? 1 : 0,
+            job.description_hash || null,
+            nowIso()
+          );
+          written++;
+        }
+        db.exec('COMMIT');
+      } catch {
+        db.exec('ROLLBACK');
       }
-      db.exec('COMMIT');
-    } catch {
-      db.exec('ROLLBACK');
+      slow(`rank ${userId} ${rows.length} rows`, tPage);
+      await yieldLoop();
     }
   }
   return written;
@@ -322,11 +465,11 @@ export function rankOne(userId: number, jobId: number) {
   if (!job) return null;
   const verdict = scoreJob(job, profile);
   db.prepare(
-    `INSERT INTO user_jobs (user_id, job_id, state, score, score_json, vetoed, updated_at)
-     VALUES (?,?,?,?,?,?,?)
+    `INSERT INTO user_jobs (user_id, job_id, state, score, score_json, vetoed, scored_hash, updated_at)
+     VALUES (?,?,?,?,?,?,?,?)
      ON CONFLICT(user_id, job_id) DO UPDATE SET score = excluded.score, score_json = excluded.score_json,
-       vetoed = excluded.vetoed, updated_at = excluded.updated_at`
-  ).run(userId, jobId, 'new', verdict.score, JSON.stringify(verdict), verdict.gates.some((g) => g.status === 'fail') ? 1 : 0, nowIso());
+       vetoed = excluded.vetoed, scored_hash = excluded.scored_hash, updated_at = excluded.updated_at`
+  ).run(userId, jobId, 'new', verdict.score, JSON.stringify(verdict), verdict.gates.some((g) => g.status === 'fail') ? 1 : 0, job.description_hash || null, nowIso());
   return verdict;
 }
 

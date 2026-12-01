@@ -1,5 +1,5 @@
 import { count, dfmt, nfmt, tr } from "../i18n.ts";import { useEffect, useState } from 'react';
-import { api, timeAgo, useApi } from '../api.ts';
+import { api, timeAgo, useApi, useDebounced } from '../api.ts';
 import { Empty, Icon, useToast } from '../ui.tsx';
 
 type Health = {
@@ -7,9 +7,17 @@ type Health = {
   consecutive_failures: number;total_found: number;total_inserted: number;last_found: number;last_new: number;avg_ms: number;
 };
 
+const BOARD_PAGE = 50;
+
 export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
   const toast = useToast();
-  const { data, loading, reload } = useApi<any>('/api/sources');
+  const [boardQ, setBoardQ] = useState('');
+  const [boardPage, setBoardPage] = useState(0);
+  const dq = useDebounced(boardQ, 300);
+  const { data, loading, reload } = useApi<any>(
+    `/api/sources?q=${encodeURIComponent(dq)}&limit=${BOARD_PAGE}&offset=${boardPage * BOARD_PAGE}`,
+    [dq, boardPage]
+  );
   const [url, setUrl] = useState('');
   const [bulk, setBulk] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -20,22 +28,28 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
   const [found, setFound] = useState<any[] | null>(null);
 
   const health: Health[] = data?.health || [];
-  const catalog: Array<{id: string;note?: string;env?: string[];blockedOn?: string[];}> = data?.catalog || [];
+  const catalog: Array<{id: string;note?: string;disabled?: boolean;env?: string[];blockedOn?: string[];}> = data?.catalog || [];
   const blocked = new Map(catalog.filter((c) => (c.blockedOn || []).length).map((c) => [c.id, c]));
   const companies: any[] = data?.companies || [];
 
+  // Poll fast only while a sweep is running; idle polling every 1.5s was
+  // competing with the page's own data request for no benefit.
+  const scanRunning = !!scan?.running;
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
         const res = await api('/api/scan');
         if (alive) setScan(res.scan);
       } catch {/* ignore */}
+      if (alive) timer = setTimeout(poll, scanRunning ? 1500 : 12000);
     };
     poll();
-    const t = setInterval(poll, 1500);
-    return () => {alive = false;clearInterval(t);};
-  }, []);
+    return () => {alive = false;clearTimeout(timer);};
+  }, [scanRunning]);
+
+  useEffect(() => { setBoardPage(0); }, [dq]);
 
   const runScan = async (scope: string) => {
     setBusy('scan');
@@ -184,8 +198,8 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
                           <td>
                             <div className="strong small">{h.label || h.provider}</div>
                             <div className="tiny faint mono">{h.provider}</div>
-                            {(blocked.get(h.provider)?.note || '').length > 0 &&
-                          <div className="tiny faint" style={{ maxWidth: 320 }}>{blocked.get(h.provider)!.note}</div>
+                            {(catalog.find((c) => c.id === h.provider)?.note || '').length > 0 &&
+                          <div className="tiny faint" style={{ maxWidth: 320 }}>{catalog.find((c) => c.id === h.provider)!.note}</div>
                           }
                           </td>
                           <td className="num" title={tr('{n} seen across all sweeps', { n: nfmt(h.total_found || 0) })}>
@@ -195,7 +209,9 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
                           <td className="num">{h.avg_ms ? h.avg_ms >= 1000 ? (h.avg_ms / 1000).toFixed(1) + 's' : Math.round(h.avg_ms) + 'ms' : '…'}</td>
                           <td className="tiny faint nowrap">{h.last_ok_at ? timeAgo(h.last_ok_at) : tr("never")}</td>
                           <td>
-                            {blocked.has(h.provider) ?
+                            {catalog.find((c) => c.id === h.provider)?.disabled ?
+                          <span className="tag tag-line" title={catalog.find((c) => c.id === h.provider)?.note || ''}>{tr("retired")}</span> :
+                          blocked.has(h.provider) ?
                           <span className="tag tag-line" title={tr('Set {keys} in .env and restart', { keys: (blocked.get(h.provider)!.blockedOn || []).join(', ') })}> {tr("needs key")} 
 
                           </span> :
@@ -219,12 +235,20 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
           <div className="card">
             <div className="card-head">
               <span className="card-title">{tr("Company boards")}</span>
-              <span className="tiny faint">{companies.length} {tr("tracked")}</span>
+              <span className="tiny faint">{nfmt(data?.companyTotal ?? companies.length)} {tr("tracked")}</span>
+            </div>
+            <div className="flex gap-2 items-center" style={{ padding: '10px 14px' }}>
+              <input
+                className="input"
+                value={boardQ}
+                onChange={(e) => setBoardQ(e.target.value)}
+                placeholder={tr("Search company, ATS or token")}
+                aria-label={tr("Search company boards")} />
             </div>
             <div className="scroll-x" role="region" aria-label={tr("Company boards table")} tabIndex={0}>
               <table className="table">
                 <thead>
-                  <tr><th>{tr("Company")}</th><th>{tr("ATS")}</th><th>{tr("Token")}</th><th>{tr("Last scan")}</th><th></th></tr>
+                  <tr><th>{tr("Company")}</th><th>{tr("ATS")}</th><th>{tr("Token")}</th><th className="num">{tr("Postings")}</th><th>{tr("Last scan")}</th><th></th></tr>
                 </thead>
                 <tbody>
                   {companies.map((c) =>
@@ -232,11 +256,12 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
                       <td className="strong small">{c.name}</td>
                       <td><span className="tag tag-line">{c.ats}</span></td>
                       <td className="mono tiny faint">{c.token}</td>
+                      <td className="tiny faint">{nfmt(c.approx || 0)} {tr("postings")}</td>
                       <td className="tiny faint">{c.last_scan_at ? dfmt(new Date(c.last_scan_at), { year: 'numeric', month: 'short', day: 'numeric' }) : '…'}</td>
                       <td>
                         <div className="flex gap-1">
                           <button className="iconbtn" title={c.enabled ? tr("Disable") : tr("Enable")} onClick={() => toggle(c)}>
-                            <Icon name={c.enabled ? tr("check") : tr("x")} size={14} />
+                            <Icon name={c.enabled ? 'check' : 'x'} size={14} />
                           </button>
                           <button className="iconbtn danger" title={tr("Remove")} onClick={() => remove(c)}>
                             <Icon name="trash" size={14} />
@@ -246,11 +271,22 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
                     </tr>
                   )}
                   {!companies.length &&
-                  <tr><td colSpan={5} className="tiny faint" style={{ padding: 18 }}>{tr("No company boards yet.")}</td></tr>
+                  <tr><td colSpan={6} className="tiny faint" style={{ padding: 18 }}>{tr("No company boards yet.")}</td></tr>
                   }
                 </tbody>
               </table>
             </div>
+            {((data?.companyTotal ?? 0) > BOARD_PAGE) &&
+            <div className="flex justify-between items-center" style={{ padding: '10px 14px' }}>
+              <span className="tiny faint mono">
+                {boardPage * BOARD_PAGE + 1}–{Math.min((boardPage + 1) * BOARD_PAGE, data?.companyTotal ?? 0)} / {nfmt(data?.companyTotal ?? 0)}
+              </span>
+              <div className="flex gap-2">
+                <button className="btn" disabled={boardPage === 0} onClick={() => setBoardPage((p) => Math.max(0, p - 1))}>{tr("Previous")}</button>
+                <button className="btn" disabled={(boardPage + 1) * BOARD_PAGE >= (data?.companyTotal ?? 0)} onClick={() => setBoardPage((p) => p + 1)}>{tr("Next")}</button>
+              </div>
+            </div>
+            }
           </div>
         </div>
 

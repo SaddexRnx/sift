@@ -370,6 +370,10 @@ export const themuse: Provider = {
   group: 'feed',
   needsToken: false,
   minGapMs: 300,
+  // Their public jobs API started answering 403/404 in 2026. Keeping the
+  // adapter means the day it comes back, one flag turns it on again.
+  disabled: true,
+  note: 'The Muse retired its public jobs API (403/404); left disabled.',
   async fetch({ limit }) {
     const out: any[] = [];
     for (let page = 1; page <= 5 && out.length < limit; page++) {

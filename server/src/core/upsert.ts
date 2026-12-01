@@ -20,8 +20,19 @@
  * title overlap). Same-board matches never merge unless the posting id is
  * identical — two reqs on one board are two jobs, full stop.
  */
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { getDb, nowIso } from '../db.ts';
-import { createHash } from 'node:crypto';
+
+/** Size of the write-ahead log, for the slow-chunk log line only. */
+function walBytes(): number {
+  try {
+    return statSync(resolve(process.env.DATA_DIR || './data', 'sift.db-wal')).size;
+  } catch {
+    return 0;
+  }
+}
+import { hash as digest } from 'node:crypto';
 import {
   canonicalUrl,
   clean,
@@ -106,10 +117,21 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 }
 
 export function jobIdentity(provider: string, externalId: string): string {
-  return createHash('sha1').update(`${provider}|${externalId}`).digest('hex');
+  return digest('sha1', `${provider}|${externalId}`, 'hex');
 }
 
-export function prepare(input: JobInputShape) {
+/**
+ * Turn a provider record into the row Sift stores.
+ *
+ * `reuse` is the copy already on disk for this exact posting id. The simhash is
+ * the expensive part (one md5 per word trigram: ~13 ms on a 4 KB ad) and it only
+ * depends on the description, so when the text has not changed a sweep can hand
+ * over the stored value instead of hashing the same paragraphs every six hours.
+ */
+export function prepare(
+  input: JobInputShape,
+  reuse?: { description_hash?: string | null; simhash?: string | null }
+) {
   const title = clean(input.title, 220);
   const company = clean(input.company, 160);
   const location = clean(input.location, 160);
@@ -126,10 +148,13 @@ export function prepare(input: JobInputShape) {
     input.remote === true ? true : input.remote === false ? false : detectRemote(location, description);
   const postedAt = parseDate(input.postedAt);
 
+  const descHash = descriptionHash(description);
+  const reuseSim =
+    reuse && reuse.description_hash === descHash && reuse.simhash !== undefined ? reuse.simhash : undefined;
   return {
     identity: jobIdentity(input.provider, input.externalId || url),
     fingerprint: fingerprint(company, title, location),
-    simhash: description.length > 240 ? simhash(description) : null,
+    simhash: description.length > 240 ? (reuseSim ?? simhash(description)) : null,
     title,
     company,
     company_norm: normCompany(company),
@@ -140,7 +165,7 @@ export function prepare(input: JobInputShape) {
     department: input.department ? clean(input.department, 120) : null,
     seniority: detectSeniority(title),
     description,
-    description_hash: descriptionHash(description),
+    description_hash: descHash,
     salary_min: salaryMin,
     salary_max: salaryMax,
     currency,
@@ -195,16 +220,38 @@ export function upsertMany(
 ): { inserted: number; merged: number; skipped: number; ids: number[] } {
   const db = getDb();
   const now = nowIso();
+  const slowLimit = Number(process.env.SIFT_SLOW_MS || 0);
+  const startedAt = performance.now();
+  let tPrepare = 0;
+  let tInsert = 0;
+  let tMerge = 0;
+  let tBegin = 0;
+  let tCommit = 0;
+  let walFrom = 0;
+  let walTo = 0;
   let inserted = 0;
   let merged = 0;
   let skipped = 0;
   const ids: number[] = [];
 
-  const byIdentity = db.prepare('SELECT * FROM jobs WHERE identity = ?');
-  const byAlias = db.prepare('SELECT job_id FROM job_sources WHERE provider = ? AND external_id = ?');
+  // Only what a merge decision reads. This runs once per posting on every
+  // sweep; `SELECT *` meant reading a full description (and rewriting the row
+  // below) for postings that had not changed a character.
+  const byIdentity = db.prepare('SELECT id, quality, last_seen_at FROM jobs WHERE identity = ?');
+  // The alias row plus just enough of the job row to decide the merge and to
+  // reuse the stored simhash. No description is read: that is 10 KB a posting.
+  const byAlias = db.prepare(
+    `SELECT js.job_id AS id, j.quality, j.last_seen_at, j.description_hash, j.simhash
+       FROM job_sources js LEFT JOIN jobs j ON j.id = js.job_id
+      WHERE js.provider = ? AND js.external_id = ?`
+  );
   const byFp = db.prepare('SELECT * FROM jobs WHERE fingerprint = ? ORDER BY quality DESC LIMIT 6');
+  // Only the columns the merge test reads. `SELECT *` pulled up to 300 full
+  // descriptions (tens of MB for a big employer) for every posting written,
+  // which is what made a 400-posting feed upsert take two seconds.
   const nearCandidates = db.prepare(
-    `SELECT * FROM jobs WHERE company_norm = ? AND last_seen_at > ? AND simhash IS NOT NULL
+    `SELECT id, title, company_norm, location, simhash, source, quality, canonical_url, last_seen_at
+       FROM jobs WHERE company_norm = ? AND last_seen_at > ? AND simhash IS NOT NULL
       ORDER BY last_seen_at DESC LIMIT 300`
   );
   const insertJob = db.prepare(
@@ -236,8 +283,30 @@ export function upsertMany(
     'INSERT OR IGNORE INTO job_sources (job_id, provider, external_id, url, seen_at) VALUES (?,?,?,?,?)'
   );
 
-  const mergeInto = (targetId: number, r: ReturnType<typeof prepare>, input: JobInputShape, existingQuality: number) => {
+  const SEEN_WRITE_WINDOW_MS = 20 * 3600_000;
+  let mergeMs = 0;
+  const mergeInto = (
+    targetId: number,
+    r: ReturnType<typeof prepare>,
+    input: JobInputShape,
+    existing: { quality?: number; last_seen_at?: string } | null
+  ) => {
+    const existingQuality = Number(existing?.quality || 0);
     const better = r.description.length > 400 && r.quality > existingQuality ? 1 : 0;
+    // An UPDATE rewrites the whole row, description and all: 10 KB of disk for
+    // a posting the board re-serves unchanged every sweep. When nothing about
+    // the copy is better and the row was already stamped within the day, the
+    // alias and the stamp can wait for the next sweep.
+    const seenRecently =
+      !!existing?.last_seen_at && Date.now() - Date.parse(existing.last_seen_at) < SEEN_WRITE_WINDOW_MS;
+    const tMerge = performance.now();
+    if (better === 0 && seenRecently) {
+      addSource.run(targetId, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
+      ids.push(targetId);
+      merged++;
+      mergeMs += performance.now() - tMerge;
+      return;
+    }
     enrich.run(
       better, r.description, better, r.description_hash, r.simhash,
       r.salary_min, r.salary_max, r.currency, r.location, r.country, r.apply_url,
@@ -247,6 +316,7 @@ export function upsertMany(
     addSource.run(targetId, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
     ids.push(targetId);
     merged++;
+    mergeMs += performance.now() - tMerge;
   };
 
   // Keep every write transaction short. A single 2,000-posting board can
@@ -255,27 +325,33 @@ export function upsertMany(
   // postings that already landed.
   for (let offset = 0; offset < inputs.length; offset += 250) {
     const chunk = inputs.slice(offset, offset + 250);
+    walFrom = walBytes();
+    const tB = performance.now();
     db.exec('BEGIN');
+    tBegin += performance.now() - tB;
     try {
       for (const input of chunk) {
-        const r = prepare(input);
+        // The alias key needs no normalisation, so look it up before prepare():
+        // the row it finds is what lets prepare() skip the simhash.
+        const alias = byAlias.get(providerId, input.externalId || canonicalUrl(input.url || '')) as any;
+        const tPrep = performance.now();
+        const r = prepare(input, alias || undefined);
+        tPrepare += performance.now() - tPrep;
         if (!r.title || !r.company || !r.canonical_url) {
           skipped++;
           continue;
         }
   
         // 1. Exact same posting seen before (same board, same id).
-        const alias = byAlias.get(providerId, input.externalId || r.canonical_url) as any;
         if (alias) {
-          const row = byIdentity.get(r.identity) as any;
-          mergeInto(Number(alias.job_id), r, input, Number(row?.quality || 0));
+          mergeInto(Number(alias.id), r, input, alias);
           continue;
         }
   
         // 2. Same identity but the alias row is missing (e.g. first run after an import).
         const same = byIdentity.get(r.identity) as any;
         if (same) {
-          mergeInto(Number(same.id), r, input, Number(same.quality || 0));
+          mergeInto(Number(same.id), r, input, same);
           continue;
         }
   
@@ -303,10 +379,11 @@ export function upsertMany(
         }
   
         if (target) {
-          mergeInto(Number(target.id), r, input, Number(target.quality || 0));
+          mergeInto(Number(target.id), r, input, target);
           continue;
         }
   
+        const tIns = performance.now();
         const info = insertJob.run(
           r.identity, r.fingerprint, r.simhash, r.title, r.company, r.company_norm, r.location, r.country,
           r.remote, r.employment_type, r.department, r.seniority, r.description, r.description_hash,
@@ -315,16 +392,28 @@ export function upsertMany(
         );
         const id = Number(info.lastInsertRowid);
         addSource.run(id, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
+        tInsert += performance.now() - tIns;
         ids.push(id);
         inserted++;
       }
+      const tC = performance.now();
       db.exec('COMMIT');
+      tCommit += performance.now() - tC;
+      walTo = walBytes();
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
     }
   }
 
+  const totalMs = performance.now() - startedAt;
+  if (slowLimit && totalMs >= slowLimit) {
+    console.log(
+      `[slow] upsertMany ${providerId} ${inputs.length} rows ${totalMs.toFixed(0)}ms ` +
+        `(prepare ${tPrepare.toFixed(0)} insert ${tInsert.toFixed(0)} merge ${mergeMs.toFixed(0)} ` +
+        `begin ${tBegin.toFixed(0)} commit ${tCommit.toFixed(0)} wal ${((walTo - walFrom) / 1048576).toFixed(1)}MB)`
+    );
+  }
   return { inserted, merged, skipped, ids };
 }
 
