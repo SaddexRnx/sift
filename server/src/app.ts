@@ -1604,18 +1604,22 @@ router.get('/api/insights', (ctx) => {
       `WITH me AS (SELECT job_id, state, score FROM user_jobs WHERE user_id = ?),
               applied AS (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND type = 'applied'),
               reply AS (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND (type IN ('reply','interview') OR (type = 'outcome' AND json_extract(payload, '$.outcome') = 'offer'))),
+              -- job_id -> source from the narrow index: a sequential scan of
+              -- (source, rowid) pairs. Reading the wide jobs rows one by one
+              -- pulls every posting's full text from disk and took seconds.
+              src AS MATERIALIZED (SELECT rowid AS job_id, source FROM jobs INDEXED BY jobs_source),
               sources AS (SELECT source, COUNT(*) AS seen FROM jobs GROUP BY source),
               mine AS (
-                SELECT j.source AS source,
+                SELECT js.source AS source,
                        SUM(CASE WHEN m.state = 'saved' THEN 1 ELSE 0 END) AS saved,
                        SUM(CASE WHEN m.state IN ('applied','interview','offer','rejected') OR a.job_id IS NOT NULL THEN 1 ELSE 0 END) AS applied,
                        SUM(CASE WHEN m.state IN ('interview','offer') OR r.job_id IS NOT NULL THEN 1 ELSE 0 END) AS replied,
                        ROUND(AVG(CASE WHEN m.score IS NOT NULL THEN m.score END), 1) AS avg_score
                   FROM me m
-                  JOIN jobs j ON j.id = m.job_id
+                  JOIN src js ON js.job_id = m.job_id
                   LEFT JOIN applied a ON a.job_id = m.job_id
                   LEFT JOIN reply r ON r.job_id = m.job_id
-                 GROUP BY j.source
+                 GROUP BY js.source
               )
         SELECT s.source AS source, s.seen AS seen,
                COALESCE(m.saved, 0) AS saved, COALESCE(m.applied, 0) AS applied,
