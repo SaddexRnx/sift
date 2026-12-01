@@ -206,6 +206,10 @@ CREATE INDEX IF NOT EXISTS jobs_salary ON jobs(COALESCE(salary_max, salary_min, 
   -- join reads one fat job row (10 KB) per user_jobs row; the index carries the
   -- only column needed, so it is an index-only walk.
   CREATE INDEX IF NOT EXISTS jobs_id_source ON jobs(id, source);
+  -- The rank loop walks recent postings newest-first and skips the ones this
+  -- person already scored. Without this index every skipped row still read its
+  -- 10 KB description off disk: fourteen seconds to pick 24 rows.
+  CREATE INDEX IF NOT EXISTS jobs_rank_scan ON jobs(id, last_seen_at, description_hash);
   CREATE INDEX IF NOT EXISTS jobs_card ON jobs(id, title, company, location, country, remote,
     employment_type, seniority, salary_min, salary_max, currency, posted_at, first_seen_at,
     canonical_url, apply_url, source, quality, department, liveness, liveness_checked_at);

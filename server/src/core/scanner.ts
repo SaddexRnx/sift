@@ -371,7 +371,11 @@ export async function rankAllUsers(): Promise<number> {
 export async function rankUser(userId: number, opts: { full?: boolean } = {}): Promise<number> {
   const db = getDb();
   let written = 0;
-  const rankLimit = Number(setting('rank_limit') || 4000);
+  // Each scored row rewrites three indexes, and this disk absorbs about a
+  // megabyte a second. Four thousand rows in one sweep kept the app blocked in
+  // multi-second stretches. A smaller slice per sweep keeps the freeze short
+  // and still chews through the legacy rows over a couple of days.
+  const rankLimit = Math.min(1500, Number(setting('rank_limit') || 1500));
   {
     const profile = loadProfile(userId);
     if (!profileReady(profile)) return 0;
@@ -387,11 +391,10 @@ export async function rankUser(userId: number, opts: { full?: boolean } = {}): P
     // fact that scoring a row removes it from the "not yet scored" set.
     const sinceIso = new Date(Date.now() - 60 * 864e5).toISOString();
 
-    const existing = new Map<number, string>();
-    for (const row of db.prepare('SELECT job_id, state FROM user_jobs WHERE user_id = ?').all(userId) as any[]) {
-      existing.set(Number(row.job_id), row.state);
-    }
-
+    // No state map up front: reading 62k rows from user_jobs to answer "what
+    // state does this one have" blocked the loop for seconds. The insert below
+    // keeps an existing row's state on conflict, so the only value it needs is
+    // the one for a brand-new row.
     const upsert = db.prepare(
       `INSERT INTO user_jobs (user_id, job_id, state, score, score_json, vetoed, scored_hash, updated_at)
        VALUES (?,?,?,?,?,?,?,?)
@@ -401,11 +404,11 @@ export async function rankUser(userId: number, opts: { full?: boolean } = {}): P
 
     // Score in short transactions. One 4000-row transaction held the writer
     // for seconds and made every other page wait for the sweep to finish.
-    const page = Math.max(20, Math.min(400, Number(process.env.RANK_CHUNK || 60)));
+    const page = Math.max(10, Math.min(400, Number(process.env.RANK_CHUNK || 24)));
     const pick = opts.full
-      ? db.prepare('SELECT * FROM jobs WHERE last_seen_at > ? AND id < ? ORDER BY id DESC LIMIT ?')
+      ? db.prepare('SELECT * FROM jobs INDEXED BY jobs_rank_scan WHERE last_seen_at > ? AND id < ? ORDER BY id DESC LIMIT ?')
       : db.prepare(
-          `SELECT j.* FROM jobs j
+          `SELECT j.* FROM jobs j INDEXED BY jobs_rank_scan
             WHERE j.last_seen_at > ? AND j.id < ?
               AND NOT EXISTS (
                 SELECT 1 FROM user_jobs uj
@@ -437,7 +440,7 @@ export async function rankUser(userId: number, opts: { full?: boolean } = {}): P
           upsert.run(
             userId,
             job.id,
-            existing.get(Number(job.id)) || 'new',
+            'new',
             verdict.score,
             JSON.stringify(verdict),
             verdict.gates.some((g) => g.status === 'fail') ? 1 : 0,
@@ -451,7 +454,9 @@ export async function rankUser(userId: number, opts: { full?: boolean } = {}): P
         db.exec('ROLLBACK');
       }
       slow(`rank ${userId} ${rows.length} rows`, tPage);
-      await yieldLoop();
+      // A timer, not setImmediate: it lets a queued HTTP request in between two
+      // write bursts instead of letting the next burst start immediately.
+      await new Promise<void>((resolve) => setTimeout(resolve, 15));
     }
   }
   return written;
