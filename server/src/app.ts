@@ -23,7 +23,7 @@ import { enrichIfThin } from './providers/detail.ts';
 import { upsertMany } from './core/upsert.ts';
 import { llmConfig, llmEnabled, deepScore, draftLetter, draftCvSummary, draftApplicationEmailAi, providerLabel, publicProviders, saveProviders, testModel } from './core/llm.ts';
 import { draftLocalLetter } from './core/tailor.ts';
-import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, savePacketVersion, updatePacketStatus } from './core/application.ts';
+import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, isoDate, savePacketVersion, updatePacketStatus } from './core/application.ts';
 import { resumePayload, resumePreview, letterPayload, cvTextFromSnapshot, themeList } from './core/documents.ts';
 import { DEFAULT_THEME } from './core/pdf/themes.ts';
 import { draftApplicationEmail, applicationEmailText } from './core/email.ts';
@@ -1270,7 +1270,7 @@ router.post('/api/jobs/:id/application-activity', (ctx) => {
   const occurredAt = str(ctx.body?.occurredAt, 40) || nowIso();
   if (!Number.isSafeInteger(jobId) || jobId <= 0) throw bad('Invalid job id');
   if (!db.prepare('SELECT id FROM jobs WHERE id = ?').get(jobId)) throw notFound();
-  if (!/^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,3})?Z$/.test(occurredAt) || !Number.isFinite(Date.parse(occurredAt))) throw bad('Use a valid ISO timestamp');
+  try { isoDate(occurredAt); } catch { throw bad('Use a valid ISO timestamp'); }
   const payload = ctx.body?.payload && typeof ctx.body.payload === 'object' ? ctx.body.payload : {};
   const allowedTypes = ['applied', 'reply', 'note', 'interview', 'reminder', 'outcome'];
   if (!allowedTypes.includes(type)) throw bad('Unknown activity type');

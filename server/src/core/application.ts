@@ -85,7 +85,7 @@ function positiveId(id: number, label: string) {
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error(`${label} must be a positive integer`);
 }
 
-function isoDate(value: string) {
+export function isoDate(value: string) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) || !Number.isFinite(Date.parse(value))) {
     throw new Error('Invalid ISO date');
   }
