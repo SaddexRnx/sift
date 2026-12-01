@@ -495,7 +495,7 @@ const fixtureJob: any = {
   company: 'Wolt - English',
   location: 'Berlin, Germany',
   description:
-    'We are looking for a senior backend engineer to own the storage platform. You will work in Go on Kubernetes, own PostgreSQL schemas, and help us move large datasets to Cassandra. Experience with distributed systems and running production databases at scale matters more than any particular tool. Questions? Write to maria.silva@wolt.com.',
+    'We are looking for a senior backend engineer to own the storage platform. You will work in Go on Kubernetes, own PostgreSQL schemas, and help us move large datasets to Cassandra. Experience with distributed systems and running production databases at scale matters more than any particular tool. Questions? Write to maria.silva@example.com.',
   salary_min: 80000,
   salary_max: 100000,
   currency: 'EUR',
@@ -578,8 +578,8 @@ test('the interview kit asks about what the CV cannot evidence', () => {
 });
 
 test('contacts come only from the posting text', () => {
-  const contacts = findContacts('Questions? Write to maria.silva@wolt.com or reach out to Jonas Weber.');
-  assert.ok(contacts.some((c) => c.kind === 'email' && c.value === 'maria.silva@wolt.com'));
+  const contacts = findContacts('Questions? Write to maria.silva@example.com or reach out to Jonas Weber.');
+  assert.ok(contacts.some((c) => c.kind === 'email' && c.value === 'maria.silva@example.com'));
   assert.ok(contacts.some((c) => c.kind === 'name' && c.value === 'Jonas Weber'));
   assert.equal(findContacts('Apply through the form.').length, 0);
 
