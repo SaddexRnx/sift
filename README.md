@@ -37,7 +37,7 @@ Three rules shape the whole thing:
    every number.
 3. **Every source is monitored.** A scraper that silently returns zero looks
    exactly like a scraper that works. Sources has a health table with last
-   success, yield, latency and failure class for all 28 adapters.
+   success, yield, latency and failure class for all 31 adapters.
 
 ---
 
@@ -45,9 +45,13 @@ Three rules shape the whole thing:
 
 **The index**
 
-- 28 adapters on by default, 3 more with a free key: Greenhouse, Ashby, Lever,
+- 31 adapters on by default, 3 of them with a free key: Greenhouse, Ashby, Lever,
   Workable, SmartRecruiters, Recruitee, Teamtailor, BambooHR, Breezy, Personio,
-  Workday, plus 13 public feeds and JobTech open data
+  Workday, plus 17 public feeds and JobTech open data — including three national
+  and community boards that need no key at all: the Bundesagentur für Arbeit
+  (Germany's largest job database, read with its published developer key),
+  Jobs Every Hour (26,000 employer-direct facet feeds, read a rotating slice at
+  a time) and NoFluffJobs (the EU tech board, salary and seniority included)
 - Add any company by name or careers URL; board search asks the ATS which token
   answers, and shows the live posting count before anything is written
 - Thin rows are enriched: the posting page is fetched once and read for its
@@ -122,7 +126,7 @@ npm start
 
 Open `http://localhost:4173`, create the first account, paste your CV, and press
 **Sweep everything**. The first scan against the 38 pre-configured company boards
-plus 13 public feeds takes a few minutes and yields tens of thousands of postings.
+plus 17 public feeds takes a few minutes and yields tens of thousands of postings.
 
 The server has **zero runtime npm dependencies**; `node_modules` exists only to
 build the frontend. If `web/dist` is already built, `npm start` alone is enough.
@@ -171,7 +175,7 @@ shown as *needs key* in Sources, never as a failed sweep.
 
 ```
  DISCOVER           VERIFY                 SCORE               TRACK
- 28 adapters   →   dedupe + liveness   →   rules → model   →   pipeline
+ 31 adapters   →   dedupe + liveness   →   rules → model   →   pipeline
 ```
 
 **Discover.** Each adapter knows one API shape. ATS boards are queried per
