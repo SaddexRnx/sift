@@ -689,17 +689,24 @@ router.get('/api/jobs', (ctx) => {
       .get(...params) as any
   ).n as number;
 
-  const sources = db
-    .prepare(
-      `SELECT js.provider AS id, COUNT(*) AS n FROM job_sources js
+  // Global counts: they describe the index, not the user, and only move when
+  // a sweep writes. The shared short cache keeps every feed request from
+  // re-scanning 139k rows for the rail.
+  const sources = publicCached('feedSources', () =>
+    db
+      .prepare(
+        `SELECT js.provider AS id, COUNT(*) AS n FROM job_sources js
         GROUP BY js.provider ORDER BY n DESC`
-    )
-    .all() as any[];
+      )
+      .all() as any[]
+  );
 
   // The rail needs the whole market, not just the rows on the current page.
   // These counts are deliberately global: they describe the index the person
   // is filtering, so a country does not disappear the moment it is selected.
-  const facets = {
+  // Global again means cacheable: the city group-by alone is ~0.8s on a full
+  // index, and none of it changes between sweeps.
+  const facets = publicCached('feedFacets', () => ({
     total: (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number,
     countries: db
       .prepare(
@@ -721,7 +728,7 @@ router.get('/api/jobs', (ctx) => {
       .all() as any[],
     remote: (db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE remote = 1').get() as any).n as number,
     salary: (db.prepare('SELECT COUNT(*) AS n FROM jobs WHERE COALESCE(salary_max, salary_min, 0) > 0').get() as any).n as number,
-  };
+  }));
 
   // Per-state counts on the same filtered set minus the state filter, so the
   // segmented control shows where the postings actually are. Without it,
@@ -1589,17 +1596,32 @@ router.get('/api/pipeline', (ctx) => {
 router.get('/api/insights', (ctx) => {
   const u = requireUser(ctx);
   const db = getDb();
+  // The per-user activity lives in tiny CTEs, so the 139k-row jobs table is
+  // only probed by PK from the user's own rows — never one correlated EXISTS
+  // per job, which made this endpoint take seconds on a full index.
   const bySource = db
     .prepare(
-      `SELECT j.source AS source,
-              COUNT(*) AS seen,
-              SUM(CASE WHEN uj.state = 'saved' THEN 1 ELSE 0 END) AS saved,
-              SUM(CASE WHEN uj.state IN ('applied','interview','offer','rejected') OR EXISTS (SELECT 1 FROM application_activity aa WHERE aa.user_id = ? AND aa.job_id = j.id AND aa.type = 'applied') THEN 1 ELSE 0 END) AS applied,
-              SUM(CASE WHEN uj.state IN ('interview','offer') OR EXISTS (SELECT 1 FROM application_activity ar WHERE ar.user_id = ? AND ar.job_id = j.id AND (ar.type IN ('reply','interview') OR (ar.type = 'outcome' AND json_extract(ar.payload, '$.outcome') = 'offer'))) THEN 1 ELSE 0 END) AS replied,
-              ROUND(AVG(CASE WHEN uj.score IS NOT NULL THEN uj.score END), 1) AS avg_score
-         FROM jobs j
-         LEFT JOIN user_jobs uj ON uj.job_id = j.id AND uj.user_id = ?
-        GROUP BY j.source ORDER BY applied DESC, seen DESC LIMIT 20`
+      `WITH me AS (SELECT job_id, state, score FROM user_jobs WHERE user_id = ?),
+              applied AS (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND type = 'applied'),
+              reply AS (SELECT DISTINCT job_id FROM application_activity WHERE user_id = ? AND (type IN ('reply','interview') OR (type = 'outcome' AND json_extract(payload, '$.outcome') = 'offer'))),
+              sources AS (SELECT source, COUNT(*) AS seen FROM jobs GROUP BY source),
+              mine AS (
+                SELECT j.source AS source,
+                       SUM(CASE WHEN m.state = 'saved' THEN 1 ELSE 0 END) AS saved,
+                       SUM(CASE WHEN m.state IN ('applied','interview','offer','rejected') OR a.job_id IS NOT NULL THEN 1 ELSE 0 END) AS applied,
+                       SUM(CASE WHEN m.state IN ('interview','offer') OR r.job_id IS NOT NULL THEN 1 ELSE 0 END) AS replied,
+                       ROUND(AVG(CASE WHEN m.score IS NOT NULL THEN m.score END), 1) AS avg_score
+                  FROM me m
+                  JOIN jobs j ON j.id = m.job_id
+                  LEFT JOIN applied a ON a.job_id = m.job_id
+                  LEFT JOIN reply r ON r.job_id = m.job_id
+                 GROUP BY j.source
+              )
+        SELECT s.source AS source, s.seen AS seen,
+               COALESCE(m.saved, 0) AS saved, COALESCE(m.applied, 0) AS applied,
+               COALESCE(m.replied, 0) AS replied, m.avg_score
+          FROM sources s LEFT JOIN mine m ON m.source = s.source
+         ORDER BY applied DESC, seen DESC LIMIT 20`
     )
     .all(u.id, u.id, u.id) as any[];
   const byCompany = db

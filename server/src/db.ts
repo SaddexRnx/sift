@@ -185,6 +185,10 @@ CREATE INDEX IF NOT EXISTS jobs_open_salary ON jobs(COALESCE(salary_max, salary_
   );
   CREATE INDEX IF NOT EXISTS uj_state ON user_jobs(user_id, state, score DESC);
   CREATE INDEX IF NOT EXISTS uj_feed ON user_jobs(user_id, job_id, score DESC, state, vetoed);
+  -- The scored feed orders by score and stops at the page size; this partial
+  -- index lets SQLite walk the top scores without a temp b-tree over every
+  -- scored row the user has.
+  CREATE INDEX IF NOT EXISTS uj_score ON user_jobs(user_id, score DESC) WHERE score IS NOT NULL AND vetoed = 0;
 
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
