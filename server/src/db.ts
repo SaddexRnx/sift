@@ -274,6 +274,27 @@ CREATE INDEX IF NOT EXISTS jobs_open_salary ON jobs(COALESCE(salary_max, salary_
   -- two predicate columns makes it an index-only walk.
   CREATE INDEX IF NOT EXISTS uj_count ON user_jobs(user_id, score, vetoed, state);
 
+-- Scholarships and programmes are not postings: they carry a deadline rather
+-- than a start date, a funder rather than an employer, and they must never be
+-- scored into the job feed. One table, one deadline index, no join to jobs.
+CREATE TABLE IF NOT EXISTS opportunities (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  identity TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL DEFAULT 'scholarship',
+  title TEXT NOT NULL,
+  org TEXT,
+  url TEXT NOT NULL,
+  summary TEXT,
+  deadline TEXT,
+  level TEXT,
+  country TEXT,
+  source TEXT NOT NULL,
+  posted_at TEXT,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS opportunities_deadline ON opportunities(kind, deadline);
+
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER,

@@ -567,6 +567,121 @@ router.get('/api/public/jobs/:id', (ctx) => {
   };
 });
 
+const TRAINING_TITLE =
+  "(lower(j.title) LIKE '%trainee%' OR lower(j.title) LIKE '%apprentice%' OR lower(j.title) LIKE '%alternance%' " +
+  "OR lower(j.title) LIKE '%graduate program%' OR lower(j.title) LIKE '%graduate scheme%' " +
+  "OR lower(j.title) LIKE '%working student%' OR lower(j.title) LIKE '%werkstudent%')";
+let opportunityCountCache: { at: number; counts: Record<string, number> } | null = null;
+
+/**
+ * The four registers behind /opportunities. Internships, trainee roles and
+ * volunteering are already postings, so they are read from jobs and keep their
+ * score and detail page; scholarships live in their own table and link out.
+ */
+router.get('/api/opportunities', (ctx) => {
+  requireUser(ctx);
+  const db = getDb();
+  const rawKind = str(ctx.query.get('kind') || 'internship', 20);
+  const kind = ['internship', 'training', 'volunteer', 'scholarship'].includes(rawKind) ? rawKind : 'internship';
+  const q = str(ctx.query.get('q') || '', 120).trim().toLowerCase().replace(/[%_]/g, ' ');
+  const rawLimit = Number(ctx.query.get('limit') || 48);
+  const rawOffset = Number(ctx.query.get('offset') || 0);
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 48;
+  const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+
+  if (!opportunityCountCache || Date.now() - opportunityCountCache.at > 60_000) {
+    const count = (sql: string) => Number((db.prepare(sql).get() as any)?.c || 0);
+    opportunityCountCache = {
+      at: Date.now(),
+      counts: {
+        scholarship: count("SELECT COUNT(*) AS c FROM opportunities WHERE kind = 'scholarship'"),
+        internship: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'internship'"),
+        volunteer: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'volunteer'"),
+        training: count(`SELECT COUNT(*) AS c FROM jobs j WHERE ${TRAINING_TITLE} AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer')`),
+      },
+    };
+  }
+
+  if (kind === 'scholarship') {
+    const where = ["kind = 'scholarship'"];
+    const params: any[] = [];
+    if (q) {
+      where.push('(lower(title) LIKE ? OR lower(summary) LIKE ?)');
+      params.push(`%${q}%`, `%${q}%`);
+    }
+    const clause = where.join(' AND ');
+    const total = Number((db.prepare(`SELECT COUNT(*) AS c FROM opportunities WHERE ${clause}`).get(...params) as any)?.c || 0);
+    const rows = db
+      .prepare(
+        `SELECT id, title, summary, deadline, level, source, url, posted_at
+         FROM opportunities WHERE ${clause}
+         ORDER BY (deadline IS NULL), (deadline < date('now')), deadline ASC, last_seen_at DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as any[];
+    return {
+      kind,
+      total,
+      counts: opportunityCountCache.counts,
+      items: rows.map((r) => ({
+        id: `opportunity-${r.id}`,
+        kind,
+        title: r.title,
+        org: null,
+        location: null,
+        href: r.url,
+        source: r.source,
+        postedAt: r.posted_at,
+        deadline: r.deadline,
+        level: r.level,
+        summary: r.summary,
+        external: true,
+        remote: false,
+      })),
+    };
+  }
+
+  const filter =
+    kind === 'internship'
+      ? "j.employment_type = 'internship'"
+      : kind === 'volunteer'
+        ? "j.employment_type = 'volunteer'"
+        : `(${TRAINING_TITLE}) AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer')`;
+  const search = q ? ' AND (lower(j.title) LIKE ? OR lower(j.company) LIKE ?)' : '';
+  const params: any[] = q ? [`%${q}%`, `%${q}%`] : [];
+  const where = `WHERE ${filter}${search}`;
+  const total = Number((db.prepare(`SELECT COUNT(*) AS c FROM jobs j ${where}`).get(...params) as any)?.c || 0);
+  const rows = db
+    .prepare(
+      `SELECT j.id, j.title, j.company, j.location, j.canonical_url, j.apply_url, j.source,
+              j.posted_at, j.remote, j.employment_type
+       FROM jobs j ${where}
+       ORDER BY (j.posted_at IS NULL), j.posted_at DESC, j.id DESC
+       LIMIT ? OFFSET ?`,
+    )
+    .all(...params, limit, offset) as any[];
+  return {
+    kind,
+    total,
+    counts: opportunityCountCache.counts,
+    items: rows.map((r) => ({
+      id: `job-${r.id}`,
+      kind,
+      title: r.title,
+      org: r.company,
+      location: r.location,
+      href: `/jobs/${r.id}`,
+      source: r.source,
+      postedAt: r.posted_at,
+      deadline: null,
+      level: r.employment_type || null,
+      summary: null,
+      external: false,
+      remote: !!r.remote,
+    })),
+  };
+});
+
 router.get('/api/jobs', (ctx) => {
   const u = requireUser(ctx);
   const q = str(ctx.query.get('q'), 200).trim();

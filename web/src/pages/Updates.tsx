@@ -24,6 +24,20 @@ type Release = {
 };
 
 const RELEASES: Release[] = [
+{
+version: 'v3',
+date: '2026-12-02',
+title: 'Four registers, one desk.',
+deck: 'Scholarships, internships, training and volunteering now share a page. Adapters: 31 → 35; scholarships no longer pretend to be postings.',
+entries: [
+{ kind: 'added', text: 'Opportunities at /opportunities — four registers with live counts, search and a deadline stamp. Internships, training and volunteering open in the posting desk; scholarships link to the funder.' },
+{ kind: 'added', text: 'Scholarships from five public feeds: Scholars4Dev, Scholarships Corner, Opportunities Circle, Opportunities for Africans and Opportunity Desk. Deadlines are read only when the sentence names one; a bare year in a headline never becomes a date.' },
+{ kind: 'added', text: 'Simplify Summer 2027 internships (4,671 rows) and the New-Grad list (2,785), both refreshed hourly from the publisher’s own JSON. No key.' },
+{ kind: 'added', text: 'VolunteerConnector (464 Canadian roles) and WordPress Jobs (9) as their own sources, so a volunteer role is never ranked as a paid job.' },
+{ kind: 'changed', text: 'The Opportunities sweep runs twice a day inside the regular scan; the six-hour job sweep and its ranking are untouched.' },
+{ kind: 'removed', text: 'Nothing. The four registers add to the Feed; they do not replace it.' },
+],
+},
   {
     version: 'v2',
     date: '2026-12-01',

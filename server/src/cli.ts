@@ -38,6 +38,19 @@ if (cmd === 'scan') {
   process.exit(0);
 }
 
+
+if (cmd === 'opportunities') {
+  const { ingestOpportunities } = await import('./core/opportunities.ts');
+  const { getDb } = await import('./db.ts');
+  getDb();
+  const res = await ingestOpportunities();
+  const db = getDb();
+  const n = (db.prepare("SELECT COUNT(*) AS n FROM opportunities WHERE kind = 'scholarship'").get() as any).n;
+  console.log(` ${res.found} found · ${res.inserted} new · ${res.updated} refreshed · table holds ${n}`);
+  if (res.failed.length) console.log(` failed: ${res.failed.join(', ')}`);
+  process.exit(0);
+}
+
 if (cmd === 'dedupe') {
   const { dedupeCorpus } = await import('./core/repair.ts');
   const res = dedupeCorpus();

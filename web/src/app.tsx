@@ -13,6 +13,7 @@ import { useTheme, toggleMode } from './theme.ts';
 const Today = lazy(() => import('./pages/Today.tsx'));
 const Scout = lazy(() => import('./pages/Scout.tsx'));
 const Feed = lazy(() => import('./pages/Feed.tsx'));
+const Opportunities = lazy(() => import('./pages/Opportunities.tsx'));
 const JobDetail = lazy(() => import('./pages/JobDetail.tsx'));
 const Pipeline = lazy(() => import('./pages/Pipeline.tsx'));
 const Sources = lazy(() => import('./pages/Sources.tsx'));
@@ -38,6 +39,7 @@ const NAV = [
 { to: '/today', label: 'Today', icon: 'today', key: 'today' },
 { to: '/scout', label: 'Scout', icon: 'scout', key: 'scout' },
 { to: '/feed', label: 'Feed', icon: 'feed', key: 'feed' },
+{ to: '/opportunities', label: 'Opportunities', icon: 'sparkles', key: 'opportunities' },
 { to: '/pipeline', label: 'Pipeline', icon: 'pipeline', key: 'pipeline' },
 { to: '/sources', label: 'Sources', icon: 'sources', key: 'sources' },
 { to: '/insights', label: 'Insights', icon: 'chart', key: 'insights' }];
@@ -125,10 +127,11 @@ export default function App() {
     return <Landing lang={lang} onLang={changeLanguage} registration={data?.registration} />;
   }
 
-  if (location.pathname === '/auth') return <Navigate to="/today" replace />;
+  if (location.pathname === '/updates') return <Suspense fallback={<Splash />}><Updates lang={lang} onLang={changeLanguage} /></Suspense>;
+ if (location.pathname === '/auth') return <Navigate to="/today" replace />;
   if (location.pathname === '/jobs') return <Navigate to="/feed" replace />;
   if (location.pathname === '/install') return <Navigate to="/today" replace />;
-  if (location.pathname === '/updates') return <Navigate to="/today" replace />;
+ 
 
   const ready = !!data.profileReady;
   if (!ready && location.pathname !== '/welcome' && location.pathname !== '/profile') {
@@ -148,6 +151,7 @@ export default function App() {
             <Route path="/today" element={<Today me={data} />} />
             <Route path="/scout" element={<Scout me={data} />} />
             <Route path="/feed" element={<Feed />} />
+ <Route path="/opportunities" element={<Opportunities />} />
             <Route path="/jobs/:id" element={<JobDetail me={data} lang={lang} />} />
             <Route path="/pipeline" element={<Pipeline />} />
             <Route path="/sources" element={<Sources isAdmin={!!data.isAdmin} />} />
@@ -317,6 +321,8 @@ const TITLES: Record<string, string> = {
   '/today': 'Today',
   '/scout': 'Scout',
   '/feed': 'Feed',
+ '/updates': 'Updates',
+ '/opportunities': 'Opportunities',
   '/pipeline': 'Pipeline',
   '/sources': 'Sources',
   '/insights': 'Insights',

@@ -26,7 +26,10 @@ so they get their own table and page instead of being forced through `jobs`.
   extending the canonical set.
 - **Task 3: shipped.** 9 WordPress posts.
 - **Task 4: skipped.** The default body works; do not risk `resultonpage` for no gain.
-- **Tasks 5–6: not started.**
+- **Task 5: shipped.** `opportunities` table + `/opportunities` with four registers. 50
+  scholarships from five feeds; the sixth (Opportunities for Youth) answers 403 and is omitted.
+  Deadlines parse only when named. Refresh twice a day inside the scan.
+- **Task 6: not started.** LinkedIn/Indeed remain a decision gate, not code.
 
 ---
 
@@ -42,7 +45,7 @@ so they get their own table and page instead of being forced through `jobs`.
   per sweep. Do not put new feeds in the board rotation.
 - **Scholarships never enter `jobs`.** They are not postings, have no company, and would poison
   every count, filter, and source total.
-- **Every task ends with `node --test server/src/tests.ts` green** (45 tests today, more after).
+- **Every task ends with `node --test server/src/tests.ts` green** (52 tests today, more after).
 - **Keys live in `.env`** (already gitignored). The server reads it at boot; changing a key
   needs a restart. Never commit a key.
 

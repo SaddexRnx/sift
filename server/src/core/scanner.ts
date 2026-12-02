@@ -9,6 +9,7 @@
 import { getDb, nowIso, setting, setSetting, prune, withBusyRetry } from '../db.ts';
 import { upsertMany } from './upsert.ts';
 import { scheduleSnapshot } from './snapshot.ts';
+import { ingestOpportunitiesIfStale } from './opportunities.ts';
 import type { JobInput } from './upsert.ts';
 import { PROVIDERS_BY_ID, ALL_PROVIDERS, seedCompanies } from '../providers/index.ts';
 import { loadProfile } from './profile.ts';
@@ -326,7 +327,15 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
       progress.lastError,
       runId
     );
-    setSetting('last_scan_at', nowIso());
+    // Scholarships share the sweep's clock but not its tables. A failed feed
+  // must never turn a good job sweep into a partial one.
+  progress.current = 'opportunities';
+  try {
+    await ingestOpportunitiesIfStale(12);
+  } catch (e: any) {
+    console.error('[opportunities]', e?.message || e);
+  }
+  setSetting('last_scan_at', nowIso());
     // The facet counts only move when postings arrive, so the sweep is the one
     // sensible moment to recompute them — never inside a page request.
     scheduleSnapshot();

@@ -746,3 +746,30 @@ test('the new-grad list keeps its own provider and lets the title set the type',
   assert.equal(job.provider, 'simplifynewgrad');
   assert.equal(job.employmentType, null);
 });
+
+
+test('a deadline is read only when the sentence names one', async () => {
+  const { parseDeadline, levelFrom } = await import('./core/opportunities.ts');
+  assert.equal(parseDeadline('Application Deadline: March 15, 2027. Applications are open.'), '2027-03-15');
+  assert.equal(parseDeadline('Deadline: 9 February 2027'), '2027-02-09');
+  assert.equal(parseDeadline('Deadline: 2027-03-15'), '2027-03-15');
+  assert.equal(parseDeadline('The 2027 intake begins in September 2027.'), null);
+  assert.equal(levelFrom('Fully funded PhD fellowship in economics'), 'PhD');
+});
+
+test('a scholarship row drops tracking and keeps its deadline', async () => {
+  const { mapOpportunity } = await import('./core/opportunities.ts');
+  const row = mapOpportunity(
+    { id: 'x', label: 'X', url: 'https://example.org/feed' },
+    {
+      title: 'Fully Funded Master Scholarship in Canada',
+      link: 'https://example.org/scholarship?utm_source=rss',
+      description: '<p>Deadline: April 30, 2027</p>',
+      date: 'Wed, 02 Dec 2026 08:30:00 +0000',
+    },
+  );
+  assert.ok(row);
+  assert.equal(row.deadline, '2027-04-30');
+  assert.equal(row.level, 'Master');
+  assert.ok(!String(row.identity).includes('utm'));
+});
