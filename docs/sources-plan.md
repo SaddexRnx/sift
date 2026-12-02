@@ -16,6 +16,18 @@ so they get their own table and page instead of being forced through `jobs`.
 
 **Spec:** `docs/sources-research.md` (probe results and endpoint table).
 
+## Status (2026-12-02)
+
+- **Task 0: verified.** The key answers; France returned 118 results, Algeria 0 (Jooble has no
+  Algerian inventory). The earlier 500s were transient/activation. Budget stays 20 req/day.
+- **Task 1: shipped.** 5,170 live internships, 4,671 new, 499 already known through other
+  sources; sweep took 69 s.
+- **Task 2: shipped.** 515 roles, 464 new, 51 duplicates; `employment_type='volunteer'` after
+  extending the canonical set.
+- **Task 3: shipped.** 9 WordPress posts.
+- **Task 4: skipped.** The default body works; do not risk `resultonpage` for no gain.
+- **Tasks 5–6: not started.**
+
 ---
 
 ## Global constraints
