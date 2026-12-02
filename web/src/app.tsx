@@ -21,6 +21,7 @@ const Insights = lazy(() => import('./pages/Insights.tsx'));
 const ProfilePage = lazy(() => import('./pages/Profile.tsx'));
 const SettingsPage = lazy(() => import('./pages/Settings.tsx'));
 const Onboarding = lazy(() => import('./pages/Onboarding.tsx'));
+const PublicOpportunities = lazy(() => import('./pages/PublicOpportunities.tsx'));
 const PublicJobs = lazy(() => import('./pages/PublicJobs.tsx'));
 const Updates = lazy(() => import('./pages/Updates.tsx'));
 const Install = lazy(() => import('./pages/Install.tsx'));
@@ -91,6 +92,8 @@ export default function App() {
               ? tr('Posting')
               : path === '/install'
                 ? tr('Install Sift')
+                : path === '/openings'
+                  ? tr('Openings')
                 : path === '/updates'
                   ? tr('Updates')
                   : 'Sift';
@@ -120,13 +123,17 @@ export default function App() {
     if (path === '/install') {
       return <Suspense fallback={<Splash />}><Install lang={lang} onLang={changeLanguage} /></Suspense>;
     }
-    if (path === '/updates') {
+    if (path === '/openings') {
+    return <Suspense fallback={<Splash />}><PublicOpportunities lang={lang} onLang={changeLanguage} /></Suspense>;
+  }
+  if (path === '/updates') {
       return <Suspense fallback={<Splash />}><Updates lang={lang} onLang={changeLanguage} /></Suspense>;
     }
     if (path !== '/') return <Navigate to="/" replace />;
     return <Landing lang={lang} onLang={changeLanguage} registration={data?.registration} />;
   }
 
+  if (location.pathname === '/openings') return <Suspense fallback={<Splash />}><PublicOpportunities lang={lang} onLang={changeLanguage} /></Suspense>;
   if (location.pathname === '/updates') return <Suspense fallback={<Splash />}><Updates lang={lang} onLang={changeLanguage} /></Suspense>;
  if (location.pathname === '/auth') return <Navigate to="/today" replace />;
   if (location.pathname === '/jobs') return <Navigate to="/feed" replace />;
@@ -322,6 +329,7 @@ const TITLES: Record<string, string> = {
   '/scout': 'Scout',
   '/feed': 'Feed',
  '/updates': 'Updates',
+ '/openings': 'Openings',
  '/opportunities': 'Opportunities',
   '/pipeline': 'Pipeline',
   '/sources': 'Sources',

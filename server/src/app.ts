@@ -682,6 +682,68 @@ router.get('/api/opportunities', (ctx) => {
   };
 });
 
+/**
+ * The public opening desk. Internships, training and volunteering are ordinary
+ * postings, so they are public: no account stands between a reader and a job.
+ * Scholarships stay behind the account; they are someone else's list.
+ */
+function publicOpeningWhere(kind: string, q: string) {
+  const column =
+    kind === 'internship'
+      ? "j.employment_type = 'internship'"
+      : kind === 'volunteer'
+        ? "j.employment_type = 'volunteer'"
+        : `(${TRAINING_TITLE}) AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer')`;
+  const search = q ? ' AND (lower(j.title) LIKE ? OR lower(j.company) LIKE ?)' : '';
+  return { where: `WHERE ${column}${search} AND j.liveness <> 'gone'`, params: q ? [`%${q}%`, `%${q}%`] : [] };
+}
+
+/** One full scan over the sample, reused for fifteen seconds across views. */
+function publicOpeningCounts(db: any): Record<string, number> {
+  const cached = publicCached<Record<string, number>>('openings:counts', () => {
+    const count = (sql: string) =>
+      Number((db.prepare(sql).get() as any)?.c || 0);
+    return {
+      internship: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'internship' AND liveness <> 'gone'"),
+      training: count(`SELECT COUNT(*) AS c FROM jobs j WHERE (${TRAINING_TITLE}) AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer') AND j.liveness <> 'gone'`),
+      volunteer: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'volunteer' AND liveness <> 'gone'"),
+    };
+  });
+  return cached;
+}
+
+router.get('/api/public/openings', (ctx) => {
+  const db = getDb();
+  const rawKind = str(ctx.query.get('kind') || 'internship', 20);
+  const kind = ['internship', 'training', 'volunteer'].includes(rawKind) ? rawKind : 'internship';
+  const q = str(ctx.query.get('q') || '', 120).trim().toLowerCase().replace(/[%_]/g, ' ');
+  // Rows are the expensive half: a landing page asks for a handful. The counts
+  // hammer one sample of every posting, so they are reused across views.
+  const limit = Math.min(50, Math.max(1, Math.floor(Number(ctx.query.get('limit') || 12)) || 12));
+  const offset = Math.max(0, Math.floor(Number(ctx.query.get('offset') || 0)) || 0);
+  return publicCached(`openings:${kind}:${q}:${limit}:${offset}`, () => {
+    const { where, params } = publicOpeningWhere(kind, q);
+    const total = Number((db.prepare(`SELECT COUNT(*) AS c FROM jobs j ${where}`).get(...params) as any)?.c || 0);
+    const rows = db
+      .prepare(
+        `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.currency,
+                j.posted_at, j.first_seen_at, j.source
+         FROM jobs j ${where}
+         ORDER BY (j.posted_at IS NULL), j.posted_at DESC, j.id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as any[];
+    return {
+      kind,
+      total,
+      counts: publicOpeningCounts(db),
+      items: rows,
+      hasMore: offset + rows.length < total,
+      generatedAt: nowIso(),
+    };
+  });
+});
+
 router.get('/api/jobs', (ctx) => {
   const u = requireUser(ctx);
   const q = str(ctx.query.get('q'), 200).trim();

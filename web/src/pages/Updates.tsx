@@ -31,6 +31,7 @@ title: 'Four registers, one desk.',
 deck: 'Scholarships, internships, training and volunteering now share a page. Adapters: 31 → 35; scholarships no longer pretend to be postings.',
 entries: [
 { kind: 'added', text: 'Opportunities at /opportunities — four registers with live counts, search and a deadline stamp. Internships, training and volunteering open in the posting desk; scholarships link to the funder.' },
+{ kind: 'added', text: 'The three posting registers — internships, training and volunteering — also open at /openings without an account. Scholarships stay in the signed-in desk.' },
 { kind: 'added', text: 'Scholarships from five public feeds: Scholars4Dev, Scholarships Corner, Opportunities Circle, Opportunities for Africans and Opportunity Desk. Deadlines are read only when the sentence names one; a bare year in a headline never becomes a date.' },
 { kind: 'added', text: 'Simplify Summer 2027 internships (4,671 rows) and the New-Grad list (2,785), both refreshed hourly from the publisher’s own JSON. No key.' },
 { kind: 'added', text: 'VolunteerConnector (464 Canadian roles) and WordPress Jobs (9) as their own sources, so a volunteer role is never ranked as a paid job.' },

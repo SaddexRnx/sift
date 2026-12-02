@@ -548,3 +548,12 @@
 @media (prefers-reduced-motion: reduce) {
   .land-header, .land-nav { background-color: var(--ink-0); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* The public opening desk: three registers over the same posting rows. */
+.opps-pub-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 26px 0 0; }
+.opps-pub-tabs button { display: inline-flex; align-items: baseline; gap: 8px; }
+.opps-pub-tabs button em { font-family: var(--land-mono); font-style: normal; font-size: 11px; letter-spacing: -.01em; color: var(--text-faint); }
+.opps-pub-tabs button.is-on em { color: inherit; }
+.pub-search { display: flex; align-items: center; gap: 10px; margin: 20px 0 6px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); color: var(--text-faint); }
+.pub-search:focus-within { border-color: var(--brass); color: var(--text); }
+.pub-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }

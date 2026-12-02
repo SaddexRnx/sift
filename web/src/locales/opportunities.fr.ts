@@ -53,4 +53,30 @@ export const opportunitiesFr: Record<string, string> = {
     'La passe Opportunités tourne deux fois par jour dans le scan habituel ; la passe des offres de six heures et son classement ne bougent pas.',
   'Nothing. The four registers add to the Feed; they do not replace it.':
     'Rien. Les quatre registres s’ajoutent au Fil ; ils ne le remplacent pas.',
+
+  'The public opening desk': 'Le bureau public des opportunités',
+  'Internships, trainee seats and volunteering read without an account, a CV, or a terminal. Every role opens the same record as the rest of the index and links back to the board that published it.':
+    'Stages, places d’apprenti et bénévolat se lisent sans compte, sans CV et sans terminal. Chaque rôle ouvre la même fiche que le reste de l’index et renvoie au site qui l’a publié.',
+  'See the openings': 'Voir les opportunités',
+  'Read open roles': 'Voir les offres',
+  'Three registers, one desk.': 'Trois registres, un seul bureau.',
+  'Internships, training and volunteering are ordinary postings: same record, same source, same detail page. Scholarships stay in the signed-in desk.':
+    'Stages, formation et bénévolat sont des offres ordinaires : même fiche, même source, même page de détail. Les bourses restent dans le bureau connecté.',
+  'Openings': 'Opportunités',
+  'Registers': 'Registres',
+  'The registers': 'Les registres',
+  'Summer, year-round and off-cycle. A first seat, read the same way as any other posting.':
+    'Été, année entière et hors cycle. Un premier poste, lu comme toute autre offre.',
+  'Trainee, apprentice, working-student and graduate-programme seats already in the index.':
+    'Places de stagiaire, d’apprenti, d’étudiant salarié et de programme graduate déjà dans l’index.',
+  'Roles that pay in something other than money. Kept out of the salary sort on purpose.':
+    'Des rôles qui paient autrement qu’en argent. Tenu hors du tri salarial à dessein.',
+  'This register did not answer. Reload the page; the posting feed is untouched.':
+    'Ce registre n’a pas répondu. Rechargez la page ; le fil des offres n’est pas touché.',
+  'The next sweep will fill this register.': 'La prochaine passe remplira ce registre.',
+  'No account. No CV. No install. Every opening links back to the board that published it.':
+    'Sans compte. Sans CV. Sans installation. Chaque opportunité renvoie au site qui l’a publiée.',
+
+  'The three posting registers — internships, training and volunteering — also open at /openings without an account. Scholarships stay in the signed-in desk.':
+    'Les trois registres d’offres — stages, formation et bénévolat — s’ouvrent aussi sur /openings sans compte. Les bourses restent dans le bureau connecté.',
 };

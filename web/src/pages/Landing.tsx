@@ -413,7 +413,8 @@ export default function Landing({ lang, onLang }: LandingProps) {
             </p>
             <div className='land-actions land-anim a5'>
               <Link className='land-btn land-btn-primary' to='/jobs'>{tr('Browse open roles')}<Icon name='arrowRight' size={16} /></Link>
-              <a className='land-btn land-btn-quiet' href='#method'>{tr('Read the method')}<Icon name='arrowDown' size={16} /></a>
+              <Link className='land-btn land-btn-quiet' to='/openings'>{tr('Internships, training, volunteering')}<Icon name='arrowRight' size={16} /></Link>
+          <a className='land-btn land-btn-quiet' href='#method'>{tr('Read the method')}<Icon name='arrowDown' size={16} /></a>
             </div>
             <p className='land-micro land-anim a6'>
               <span>{tr('No account to read')}</span><i />
