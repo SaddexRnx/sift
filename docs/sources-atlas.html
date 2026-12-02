@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Source atlas — internships, scholarships, volunteering, jobs</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { color: var(--foreground); font-family: var(--font-sans); font-size: 14px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+  .atlas { width: 100%; }
+  .atlas > * { padding-right: 14px; }
+
+  .eyebrow { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted-foreground); display: flex; gap: 10px; align-items: center; }
+  .eyebrow::before { content: ""; width: 18px; height: 1px; background: var(--accent); }
+  h1 { font-size: clamp(26px, 4.4vw, 38px); line-height: 1.08; letter-spacing: -.025em; font-weight: 640; margin: 10px 0 8px; text-wrap: balance; }
+  .lede { font-size: 15px; color: var(--muted-foreground); max-width: 62ch; margin: 0; }
+  .lede b { color: var(--foreground); font-weight: 560; }
+
+  .stats { display: flex; flex-wrap: wrap; gap: 26px; margin: 22px 0 8px; }
+  .stat { min-width: 92px; }
+  .stat .n { font-size: 26px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .stat .k { font-family: var(--font-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted-foreground); margin-top: 3px; }
+  .stat.ok .n { color: var(--success); } .stat.no .n { color: var(--destructive); } .stat.gone .n { color: var(--muted-foreground); }
+
+  .bar { display: flex; height: 6px; border-radius: 999px; overflow: hidden; margin: 14px 0 6px; background: var(--border); }
+  .bar i { display: block; height: 100%; }
+  .bar .b1 { background: var(--success); } .bar .b2 { background: var(--warning); } .bar .b3 { background: var(--destructive); } .bar .b4 { background: var(--muted-foreground); opacity: .5; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); }
+  .legend span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 5px; vertical-align: 0px; }
+  .legend .l1::before { background: var(--success); } .legend .l2::before { background: var(--warning); } .legend .l3::before { background: var(--destructive); } .legend .l4::before { background: var(--muted-foreground); }
+
+  .tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 26px 0 4px; padding: 10px 14px 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .tools .label { font-family: var(--font-mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted-foreground); margin-right: 6px; }
+  button.f { font: inherit; font-size: 12px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted-foreground); cursor: pointer; }
+  button.f:hover { color: var(--foreground); border-color: var(--ring); }
+  button.f[aria-pressed="true"] { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
+  .tools .spacer { flex: 1; }
+  .tools .doc { font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); }
+
+  section { padding-top: 34px; }
+  h2 { display: flex; align-items: baseline; gap: 10px; font-size: 17px; letter-spacing: -.01em; font-weight: 620; margin: 0 0 4px; }
+  h2 .no { font-family: var(--font-mono); font-size: 10.5px; color: var(--chart-1); letter-spacing: .08em; }
+  .sub { color: var(--muted-foreground); font-size: 13px; margin: 0 0 14px; max-width: 74ch; }
+
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 560px; }
+  th { text-align: left; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted-foreground); font-weight: 500; padding: 0 10px 7px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.src { font-weight: 520; }
+  td.src small { display: block; font-weight: 400; color: var(--muted-foreground); font-family: var(--font-mono); font-size: 10px; margin-top: 2px; word-break: break-all; }
+  td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.note { color: var(--muted-foreground); }
+  .tag { display: inline-block; font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; padding: 2px 7px; border-radius: 4px; white-space: nowrap; }
+  .t-int { color: var(--chart-1); background: color-mix(in oklab, var(--chart-1) 12%, transparent); }
+  .t-sch { color: var(--chart-2); background: color-mix(in oklab, var(--chart-2) 12%, transparent); }
+  .t-vol { color: var(--chart-3); background: color-mix(in oklab, var(--chart-3) 12%, transparent); }
+  .t-job { color: var(--chart-4); background: color-mix(in oklab, var(--chart-4) 12%, transparent); }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: 10px; letter-spacing: .04em; padding: 2px 7px 2px 6px; border-radius: 999px; white-space: nowrap; }
+  .chip::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+  .c-live { color: var(--success); background: color-mix(in oklab, var(--success) 12%, transparent); }
+  .c-key { color: var(--warning); background: color-mix(in oklab, var(--warning) 14%, transparent); }
+  .c-no { color: var(--destructive); background: color-mix(in oklab, var(--destructive) 11%, transparent); }
+  .c-dead { color: var(--muted-foreground); background: color-mix(in oklab, var(--muted-foreground) 12%, transparent); }
+
+  ol.start { list-style: none; counter-reset: s; margin: 6px 0 0; padding: 0; display: grid; gap: 0; }
+  ol.start li { counter-increment: s; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  ol.start li:last-child { border-bottom: 0; }
+  ol.start li::before { content: counter(s); font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground); padding-top: 4px; border-top: 1px solid var(--accent); width: 16px; }
+  ol.start .head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+  ol.start .what { font-weight: 560; margin-right: 2px; }
+  ol.start .why { color: var(--muted-foreground); font-size: 12.5px; margin-top: 3px; }
+  ol.start .why b { color: var(--foreground); font-weight: 550; }
+  .chip.c-eff { color: var(--muted-foreground); background: color-mix(in oklab, var(--muted-foreground) 10%, transparent); }
+
+  .callout { border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; margin: 16px 0 4px; color: var(--muted-foreground); font-size: 13px; max-width: 76ch; }
+  .callout b { color: var(--foreground); font-weight: 560; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; margin-top: 8px; }
+  .col h3 { font-size: 12.5px; margin: 0 0 4px; font-weight: 600; }
+  .col p { margin: 0; color: var(--muted-foreground); font-size: 12.5px; }
+  .col .chip { margin-bottom: 6px; }
+  code { font-family: var(--font-mono); font-size: 11.5px; color: var(--foreground); background: color-mix(in oklab, var(--muted) 60%, transparent); padding: 1px 5px; border-radius: 4px; }
+  .dead-list { color: var(--muted-foreground); font-size: 12.5px; line-height: 1.7; }
+  footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; font-family: var(--font-mono); font-size: 10.5px; color: var(--muted-foreground); }
+  @media (max-width: 560px) {
+    ol.start li { grid-template-columns: 22px minmax(0,1fr); }
+    ol.start .meta { grid-column: 2; justify-items: start; display: flex; gap: 6px; }
+    .stats { gap: 18px; }
+  }
+</style>
+</head>
+<body>
+<div class="atlas">
+
+  <div class="eyebrow">Source atlas · probed 2 Dec 2026</div>
+  <h1>Where the listings actually are</h1>
+  <p class="lede">One afternoon, <b>169 probe calls</b> from this machine, real browser user-agent. <b>94 endpoints answered</b>. Below: what to add first, what needs a five-minute key, and what is already dead — with the twelve-hour-old assumption about LinkedIn and Indeed corrected.</p>
+
+  <div class="stats">
+    <div class="stat ok"><div class="n">94</div><div class="k">answered 200</div></div>
+    <div class="stat"><div class="n">15</div><div class="k">gated / silent</div></div>
+    <div class="stat no"><div class="n">39</div><div class="k">blocked 403</div></div>
+    <div class="stat gone"><div class="n">21</div><div class="k">gone 404</div></div>
+  </div>
+  <div class="bar" role="img" aria-label="94 live, 15 gated, 39 blocked, 21 gone"><i class="b1" style="width:55.6%"></i><i class="b2" style="width:8.9%"></i><i class="b3" style="width:23.1%"></i><i class="b4" style="width:12.4%"></i></div>
+  <div class="legend"><span class="l1">live today</span><span class="l2">gated or silent</span><span class="l3">blocked</span><span class="l4">gone</span></div>
+
+  <div class="tools">
+    <span class="label">Filter</span>
+    <button class="f" data-f="all" aria-pressed="true">All</button>
+    <button class="f" data-f="live" aria-pressed="false">Live</button>
+    <button class="f" data-f="key" aria-pressed="false">Needs key</button>
+    <button class="f" data-f="blocked" aria-pressed="false">Blocked</button>
+    <span class="spacer"></span>
+    <span class="doc">docs/sources-research.md · nothing wired in</span>
+  </div>
+
+  <section id="start">
+    <h2><span class="no">01</span> Add these five first</h2>
+    <p class="sub">Ranked by rows gained per hour of work. All five are code we already know how to write; three need no key at all.</p>
+    <ol class="start">
+      <li>
+        <div>
+          <div class="head"><span class="what">SimplifyJobs <code>Summer2027-Internships</code> listings.json</span><span class="tag t-int">internships</span><span class="chip c-live">live</span><span class="chip c-eff">1 file</span></div>
+          <div class="why">17,799 rows, <b>5,128 active</b>, every row carrying an employer-ATS URL that can also seed a tracked board. No key, no HTML.</div>
+        </div>
+      </li>
+      <li>
+        <div>
+          <div class="head"><span class="what">VolunteerConnector search API</span><span class="tag t-vol">volunteering</span><span class="chip c-live">live</span><span class="chip c-eff">1 file</span></div>
+          <div class="why">514 live listings in Canada, paginated JSON with descriptions, organisation, location. The first real non-job lane.</div>
+        </div>
+      </li>
+      <li>
+        <div>
+          <div class="head"><span class="what">Adzuna + Jooble keys</span><span class="tag t-job">fresh jobs</span><span class="chip c-key">free key</span><span class="chip c-eff">5 min</span></div>
+          <div class="why">Both adapters already exist in <code>providers/</code> and are off only for a missing key. Jooble lists Algeria; Adzuna gives structured JSON in 16 countries.</div>
+        </div>
+      </li>
+      <li>
+        <div>
+          <div class="head"><span class="what">Idealist Listings API</span><span class="tag t-vol">volunteering</span><span class="chip c-key">e-mail key</span><span class="chip c-eff">1 adapter</span></div>
+          <div class="why">100,000 volunteer opportunities from 230,000 organisations — and VolunteerMatch now redirects into Idealist, so it is the only big volunteer database left.</div>
+        </div>
+      </li>
+      <li>
+        <div>
+          <div class="head"><span class="what">LinkedIn guest job cards</span><span class="tag t-job">fresh jobs</span><span class="chip c-live">live</span><span class="chip c-eff">rate-limited</span></div>
+          <div class="why">Still answering: <b>50 cards per request</b>, no login, real titles, companies, locations and canonical job URLs. Rate-limited and ToS-risky, but it works today.</div>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section id="internships">
+    <h2><span class="no">02</span> Internships &amp; new-grad</h2>
+    <p class="sub">The strongest area on the internet: maintained JSON, no auth, and the rows point at Greenhouse/Lever/Ashby where the full description lives.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>List</th><th>Answer</th><th>Size</th><th>What you get</th></tr></thead>
+        <tbody>
+          <tr data-s="live"><td class="src">SimplifyJobs / Summer2027<small>…/Summer2027-Internships/dev/.github/scripts/listings.json</small></td><td><span class="chip c-live">live</span></td><td class="num">17,799 rows<br>5,128 active</td><td class="note">13.3 MB JSON · sponsorship, degrees, terms, ATS URL · no description</td></tr>
+          <tr data-s="live"><td class="src">SimplifyJobs / New-Grad<small>…/New-Grad-Positions/dev/.github/scripts/listings.json</small></td><td><span class="chip c-live">live</span></td><td class="num">12.6 MB</td><td class="note">new-grad roles, same schema</td></tr>
+          <tr data-s="live"><td class="src">vanshb03 / Summer2027<small>…/dev/README.md</small></td><td><span class="chip c-live">live</span></td><td class="num">529 KB</td><td class="note">markdown table · 9.2k stars</td></tr>
+          <tr data-s="live"><td class="src">zapplyjobs / Internships-2027<small>…/main/README.md</small></td><td><span class="chip c-live">live</span></td><td class="num">154 KB</td><td class="note">markdown · 5.3k stars</td></tr>
+          <tr data-s="live"><td class="src">speedyapply / 2026 AI &amp; SWE College Jobs</td><td><span class="chip c-live">live</span></td><td class="num">275 + 266 KB</td><td class="note">markdown · rename to 2027 expected</td></tr>
+          <tr data-s="live"><td class="src">Quant · Canada · Space · Biotech lists</td><td><span class="chip c-live">live</span></td><td class="num">22–133 KB</td><td class="note">northwesternfintech, negarprh, spacejobsnow, vinaynarahari</td></tr>
+          <tr data-s="live"><td class="src">pittcsc / Summer2026<small>…/dev/README.md</small></td><td><span class="chip c-live">live</span></td><td class="num">429 KB</td><td class="note">legacy list, check freshness before trusting</td></tr>
+          <tr data-s="dead"><td class="src">Ouckah · bsovs · acmalexandria</td><td><span class="chip c-dead">gone / stale</span></td><td class="num">404 · pointer · 2023</td><td class="note">do not chase</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout"><b>The trap:</b> that file is 13 MB now, not the 416 KB it was last month. Cache it per hour with an ETag, parse once, and never touch it from a request path. Filter on <code>active === true &amp;&amp; is_visible !== false</code>; then hand each <code>url</code> to <code>detectAts()</code> — the internship row is the seed, the ATS is the body.</div>
+  </section>
+
+  <section id="scholarships">
+    <h2><span class="no">03</span> Scholarships</h2>
+    <p class="sub">Sixteen feeds answer, but these are <em>articles</em>, not postings: the deadline lives in the body. They deserve their own table, sorted by deadline — not a detour through the job merger.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Feed</th><th>Answer</th><th>Size</th><th>Focus</th></tr></thead>
+        <tbody>
+          <tr data-s="live"><td class="src">scholars4dev.com/feed/</td><td><span class="chip c-live">live</span></td><td class="num">157 KB</td><td class="note">developing-country scholarships</td></tr>
+          <tr data-s="live"><td class="src">opportunitiesforyouth.org/feed/</td><td><span class="chip c-live">live</span></td><td class="num">311 KB</td><td class="note">very high volume, youth opportunities</td></tr>
+          <tr data-s="live"><td class="src">scholarshipscorner.website/feed/</td><td><span class="chip c-live">live</span></td><td class="num">121 KB</td><td class="note">scholarships + fellowships</td></tr>
+          <tr data-s="live"><td class="src">opportunitiescircle.com/feed/</td><td><span class="chip c-live">live</span></td><td class="num">89 KB</td><td class="note">global</td></tr>
+          <tr data-s="live"><td class="src">opportunitiesforafricans.com/feed/</td><td><span class="chip c-live">live</span></td><td class="num">22 KB</td><td class="note">Africa</td></tr>
+          <tr data-s="live"><td class="src">opportunitydesk.org/feed/</td><td><span class="chip c-live">live</span></td><td class="num">15 KB</td><td class="note">scholarships, fellowships, internships</td></tr>
+          <tr data-s="live"><td class="src">cscuk.fcdo.gov.uk/feed/</td><td><span class="chip c-live">live</span></td><td class="num">13 KB</td><td class="note">Commonwealth Scholarships</td></tr>
+          <tr data-s="live"><td class="src">gilman · chevening · afterschoolafrica · opportunitycell</td><td><span class="chip c-live">live</span></td><td class="num">1–9 KB</td><td class="note">low volume, official programmes</td></tr>
+          <tr data-s="live"><td class="src">scholarshipowl · leapscholar · studyinternational · mladiinfo</td><td><span class="chip c-live">live</span></td><td class="num">15–347 KB</td><td class="note">blog-shaped, India / US / Europe</td></tr>
+          <tr data-s="blocked"><td class="src">scholarshipportal · worldscholarshipforum · scholarshiptab · scholarshipair</td><td><span class="chip c-no">403</span></td><td class="num">—</td><td class="note">Cloudflare or hard block</td></tr>
+          <tr data-s="dead"><td class="src">buddy4study · youthop · unischolars · scholarshipsforafricans</td><td><span class="chip c-dead">404</span></td><td class="num">—</td><td class="note">feed paths gone</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout"><b>No feed, still worth a targeted fetch:</b> DAAD, Erasmus Mundus catalogue, Fulbright, Mastercard Foundation, Gates, Rhodes, MEXT, Türkiye Bursları, Stipendium Hungaricum, Eiffel, Swiss Excellence, Australia Awards, KAUST, Aga Khan, IsDB, OFID, JJ/WBGSP, ADB-JSP, Rotary Peace, Wellcome, CSC China, and the national “Study in …” portals. All HTML, all annual cycles.</div>
+  </section>
+
+  <section id="volunteering">
+    <h2><span class="no">04</span> Volunteering</h2>
+    <p class="sub">Three structured options survive, and one of them regressed inside 24 hours — which is the whole lesson about relying on a single feed.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Source</th><th>Answer</th><th>Shape</th><th>Note</th></tr></thead>
+        <tbody>
+          <tr data-s="live"><td class="src">VolunteerConnector<small>volunteerconnector.org/api/search/?cc=64</small></td><td><span class="chip c-live">live</span></td><td class="num">514<br>JSON</td><td class="note">paginated, descriptions, org, location — best free feed</td></tr>
+          <tr data-s="key"><td class="src">Idealist Listings API<small>api-sandbox.idealist.org/listings-api</small></td><td><span class="chip c-key">key</span></td><td class="num">100k</td><td class="note">e-mail support@idealist.org; VolunteerMatch merged in</td></tr>
+          <tr data-s="live"><td class="src">ImpactVolunteer<small>…/api/public/volunteer-projects</small></td><td><span class="chip c-live">live</span></td><td class="num">JSON</td><td class="note">empty without filters · 50 req/min</td></tr>
+          <tr data-s="blocked"><td class="src">ReliefWeb RSS<small>reliefweb.int/jobs/rss.xml</small></td><td><span class="chip c-no">406</span></td><td class="num">—</td><td class="note">“blocked due to bot activity” today; worked yesterday · API v2 needs appname</td></tr>
+          <tr data-s="live"><td class="src">volunteer.gov · allforgood · catchafire · americorps · AIESEC · Points of Light RSS · CARE RSS</td><td><span class="chip c-live">live</span></td><td class="num">HTML / RSS</td><td class="note">usable, but per-site parsers</td></tr>
+          <tr data-s="blocked"><td class="src">UNV · Peace Corps · Eurodesk · Devex · CharityJob · IFRC</td><td><span class="chip c-no">403 / JS</span></td><td class="num">—</td><td class="note">bot challenge or Cloudflare</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="jobs">
+    <h2><span class="no">05</span> Fresh jobs, by how the board answers</h2>
+    <p class="sub">This is the map that matters for “why are the sources dead”: most big boards do not answer plain HTTP. The ones that do are below, cheapest first.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>No key, structured</th><th>Answer</th><th>Size</th><th>In Sift</th></tr></thead>
+        <tbody>
+          <tr data-s="live"><td class="src">RemoteOK · Remotive · Arbeitnow · Jobicy · Himalayas · JobTech · HN Algolia</td><td><span class="chip c-live">live</span></td><td class="num">150 KB–2.1 MB</td><td class="note">already implemented</td></tr>
+          <tr data-s="live"><td class="src">We Work Remotely RSS</td><td><span class="chip c-live">live</span></td><td class="num">1.07 MB</td><td class="note">already implemented</td></tr>
+          <tr data-s="live"><td class="src">Working Nomads · Djinni · MyCareersFuture · WordPress Jobs</td><td><span class="chip c-live">live</span></td><td class="num">20–179 KB</td><td class="note">new, ~1k rows</td></tr>
+          <tr data-s="dead"><td class="src">python.org/jobs/rss · LaraJobs feed · NoDesk feed</td><td><span class="chip c-dead">404</span></td><td class="num">—</td><td class="note">moved or removed</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="scroll" style="margin-top:18px">
+      <table>
+        <thead><tr><th>Needs a key</th><th>What it unlocks</th><th>Answer</th></tr></thead>
+        <tbody>
+          <tr data-s="key"><td class="src">Adzuna</td><td class="note">16 countries, structured JSON</td><td><span class="chip c-key">free key</span></td></tr>
+          <tr data-s="key"><td class="src">Jooble</td><td class="note">69 countries incl. <b>Algeria</b>; LinkedIn/Indeed-class inventory</td><td><span class="chip c-key">free key</span></td></tr>
+          <tr data-s="key"><td class="src">USAJobs</td><td class="note">US federal jobs</td><td><span class="chip c-key">401 without key</span></td></tr>
+          <tr data-s="key"><td class="src">Careerjet</td><td class="note">90+ countries, affiliate id</td><td><span class="chip c-key">refused here</span></td></tr>
+          <tr data-s="key"><td class="src">NoFluffJobs</td><td class="note">Poland / remote tech</td><td><span class="chip c-key">POST only</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="scroll" style="margin-top:18px">
+      <table>
+        <thead><tr><th>200, HTML, scrapeable</th><th>Region</th><th>Weight</th></tr></thead>
+        <tbody>
+          <tr data-s="live"><td class="src">LinkedIn guest cards</td><td class="note">global</td><td class="num">50 / request</td></tr>
+          <tr data-s="live"><td class="src">Bayt · Ouedkniss · Emploitic</td><td class="note">Algeria / Gulf</td><td class="num">36–277 KB</td></tr>
+          <tr data-s="live"><td class="src">Rekrute · Keejob · Wuzzuf · Akhtaboot · NaukriGulf</td><td class="note">MENA</td><td class="num">43–612 KB</td></tr>
+          <tr data-s="live"><td class="src">Kariyer · Superjob · PNet · Jobberman · BrighterMonday</td><td class="note">TR / RU / ZA / NG / KE</td><td class="num">94–865 KB</td></tr>
+          <tr data-s="live"><td class="src">Kalibrr · Daijob · Internshala · Unstop · TimesJobs · Bdjobs</td><td class="note">PH / JP / IN / BD</td><td class="num">14–486 KB</td></tr>
+          <tr data-s="live"><td class="src">Dice · SimplyHired · GovernmentJobs · HigherEdJobs</td><td class="note">US</td><td class="num">212 B–440 KB</td></tr>
+          <tr data-s="live"><td class="src">Welcome to the Jungle · Wellfound · HelloWork · XING · InfoJobs</td><td class="note">FR / EU / ES</td><td class="num">30–613 KB</td></tr>
+          <tr data-s="live"><td class="src">Job Bank Canada · EURES</td><td class="note">CA / EU</td><td class="num">130–340 KB</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout"><b>Blocked, do not build against:</b> Indeed (403, RSS too), Glassdoor, ZipRecruiter, Monster, CareerBuilder, StepStone, Pracuj, Profesia, Jobs.cz, JobStreet, SEEK, 104, Glints, Fuzu, Careers24, TopCV, emploi.ma, APEC, work.ua, rabota.ua, Foundit, HH.ru, OLX.pl, Remote.co, Reddit. GulfTalent and Dou.ua sit behind Cloudflare.</div>
+  </section>
+
+  <section id="boards">
+    <h2><span class="no">06</span> LinkedIn, Indeed, Dossier</h2>
+    <div class="cols">
+      <div class="col">
+        <span class="chip c-live">works today</span>
+        <h3>LinkedIn</h3>
+        <p>The guest endpoint returns 50 real cards per call — title, company, location, canonical URL. No login, no key. It throttles with 429 after bursts, and the User Agreement forbids scraping, so: one page per query per hour, no proxies.</p>
+      </div>
+      <div class="col">
+        <span class="chip c-no">blocked</span>
+        <h3>Indeed</h3>
+        <p>403 on the search page and on RSS; the Publisher API was retired. The honest routes are Jooble/Adzuna (keys) or JobSpy as a sidecar process that feeds JSON into Sift.</p>
+      </div>
+      <div class="col">
+        <span class="chip c-live">MIT · 1.5.0</span>
+        <h3>JobSpy</h3>
+        <p>Python scraper for LinkedIn, Indeed, Glassdoor, ZipRecruiter, Bayt, Naukri, BDJobs, HelloWork, SEEK. ~1,000 results per search, proxies for volume. Run it outside the Node event loop.</p>
+      </div>
+      <div class="col">
+        <span class="chip c-dead">not a source</span>
+        <h3>Dossier</h3>
+        <p>AGPL self-hosted job-search OS: profile, tailored resume + cover letter, application tracker. Nothing to index — it is the document half of the workflow, the part Sift deliberately leaves out.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="plan">
+    <h2><span class="no">07</span> Order of work, when you say go</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>#</th><th>Work</th><th>Effort</th><th>Payoff</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>Simplify 2027 JSON → jobs, then <code>detectAts()</code> on every URL</td><td><span class="chip c-live">small</span></td><td class="note">+5,128 live internships and more tracked boards</td></tr>
+          <tr><td class="num">2</td><td>VolunteerConnector → jobs with <code>kind=volunteer</code></td><td><span class="chip c-live">small</span></td><td class="note">+514 roles, first non-job lane</td></tr>
+          <tr><td class="num">3</td><td>Adzuna + Jooble keys (env only)</td><td><span class="chip c-live">tiny</span></td><td class="note">LinkedIn/Indeed-class coverage, Algeria included</td></tr>
+          <tr><td class="num">4</td><td>Working Nomads, Djinni, WordPress Jobs feeds</td><td><span class="chip c-live">small</span></td><td class="note">+~1k remote/tech rows</td></tr>
+          <tr><td class="num">5</td><td>Idealist API after approval</td><td><span class="chip c-key">medium</span></td><td class="note">100k volunteer opportunities</td></tr>
+          <tr><td class="num">6</td><td>LinkedIn guest scraper, rate-limited</td><td><span class="chip c-key">medium</span></td><td class="note">freshest global listings, ToS risk</td></tr>
+          <tr><td class="num">7</td><td>JobSpy sidecar for Indeed/Glassdoor</td><td><span class="chip c-no">large</span></td><td class="note">coverage where fetch is refused</td></tr>
+          <tr><td class="num">8</td><td><code>opportunities</code> table + six best scholarship feeds</td><td><span class="chip c-key">medium</span></td><td class="note">a deadline-sorted lane, not more job rows</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    <span>probed 2026-12-02 · 169 calls · browser UA · no provider added</span>
+    <span>full log: docs/sources-research.md</span>
+  </footer>
+</div>
+<script>
+  const buttons = Array.from(document.querySelectorAll('button.f'));
+  const rows = Array.from(document.querySelectorAll('tr[data-s]'));
+  function apply(mode) {
+    rows.forEach(r => {
+      const s = r.getAttribute('data-s');
+      const show = mode === 'all' || s === mode || (mode === 'blocked' && s === 'blocked') || (mode === 'key' && s === 'key');
+      r.style.display = show ? '' : 'none';
+    });
+    buttons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === mode)));
+  }
+  buttons.forEach(b => b.addEventListener('click', () => apply(b.dataset.f)));
+</script>
+</body>
+</html>
