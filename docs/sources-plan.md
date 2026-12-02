@@ -21,7 +21,7 @@ so they get their own table and page instead of being forced through `jobs`.
 - **Task 0: verified.** The key answers; France returned 118 results, Algeria 0 (Jooble has no
   Algerian inventory). The earlier 500s were transient/activation. Budget stays 20 req/day.
 - **Task 1: shipped.** 5,170 live internships, 4,671 new, 499 already known through other
-  sources; sweep took 69 s.
+  sources; sweep took 69 s. The new-grad list followed: 3,111 found, 2,785 new.
 - **Task 2: shipped.** 515 roles, 464 new, 51 duplicates; `employment_type='volunteer'` after
   extending the canonical set.
 - **Task 3: shipped.** 9 WordPress posts.

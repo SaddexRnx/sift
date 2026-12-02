@@ -694,7 +694,7 @@ test('the internship list keeps only live, visible postings', async () => {
     { ...base, id: '3', title: 'Hidden Intern', url: 'https://example.com/3', active: true, is_visible: false },
     { ...base, id: '4', title: 'No URL Intern', active: true },
   ];
-  const mapped = rows.map(mapSimplifyListing).filter((x): x is NonNullable<typeof x> => x !== null);
+  const mapped = rows.map((row) => mapSimplifyListing(row)).filter((x): x is NonNullable<typeof x> => x !== null);
   assert.equal(mapped.length, 1);
   assert.equal(mapped[0].provider, 'simplify2027');
   assert.equal(mapped[0].company, 'Veeva');
@@ -735,4 +735,14 @@ test('a volunteering role keeps its own employment type', async () => {
   const { detectEmployment } = await import('./core/normalize.ts');
   assert.equal(detectEmployment('Accounting Manager', 'Volunteer'), 'volunteer');
   assert.equal(detectEmployment('Volunteer Coordinator', 'Full-time'), 'full_time');
+});
+
+
+test('the new-grad list keeps its own provider and lets the title set the type', async () => {
+  const { mapSimplifyListing } = await import('./providers/internships.ts');
+  const row = { id: 'g1', title: 'Junior Backend Engineer', company_name: 'Acme', url: 'https://acme.test/jobs/1', locations: ['Remote'], active: true, is_visible: true, date_posted: 1775478019 };
+  const job = mapSimplifyListing(row, 'simplifynewgrad', null);
+  assert.ok(job);
+  assert.equal(job.provider, 'simplifynewgrad');
+  assert.equal(job.employmentType, null);
 });
