@@ -13,7 +13,7 @@ every source, folds proven duplicates, and shows the rule behind every score.
 [![License](https://img.shields.io/badge/license-MIT-52705a?style=flat-square)](#license)
 [![GitHub](https://img.shields.io/badge/github-SaddexRnx%2Fsift-181717?style=flat-square&logo=github)](https://github.com/SaddexRnx/sift)
 
-[Quick start](#quick-start) · [Features](#features) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
+[Quick start](#quick-start) · [Features](#features) · [Deploy](#put-it-live) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
 
 </div>
 
@@ -37,7 +37,7 @@ Three rules shape the whole thing:
    every number.
 3. **Every source is monitored.** A scraper that silently returns zero looks
    exactly like a scraper that works. Sources has a health table with last
-   success, yield, latency and failure class for all 31 adapters.
+   success, yield, latency and failure class for all 35 adapters.
 
 ---
 
@@ -45,13 +45,14 @@ Three rules shape the whole thing:
 
 **The index**
 
-- 31 adapters on by default, 3 of them with a free key: Greenhouse, Ashby, Lever,
-  Workable, SmartRecruiters, Recruitee, Teamtailor, BambooHR, Breezy, Personio,
-  Workday, plus 17 public feeds and JobTech open data — including three national
-  and community boards that need no key at all: the Bundesagentur für Arbeit
-  (Germany's largest job database, read with its published developer key),
-  Jobs Every Hour (26,000 employer-direct facet feeds, read a rotating slice at
-  a time) and NoFluffJobs (the EU tech board, salary and seniority included)
+- 35 adapters on by default: Greenhouse, Ashby, Lever, Workable, SmartRecruiters,
+  Recruitee, Teamtailor, BambooHR, Breezy, Personio and Workday, plus public feeds
+  and JobTech open data — including three national and community boards that need
+  no key of their own: the Bundesagentur für Arbeit (Germany's largest job database,
+  read with its published developer key), Jobs Every Hour (26,000 employer-direct
+  facet feeds, read a rotating slice at a time) and NoFluffJobs (the EU tech board,
+  salary and seniority included). Simplify carries the 2027 internship and new-grad
+  lists; VolunteerConnector and WordPress Jobs join as their own feeds.
 - Add any company by name or careers URL; board search asks the ATS which token
   answers, and shows the live posting count before anything is written
 - Thin rows are enriched: the posting page is fetched once and read for its
@@ -60,6 +61,23 @@ Three rules shape the whole thing:
   (simhash distance ≤ 10) and titles share their words; every source preserved
 - Liveness per posting: expiry phrases in English, German and French, redirects,
   dropped posting ids; a dead link is marked gone, not left to rot
+
+**The opportunities desk**
+
+- Four registers on one page: internships, training, volunteering and scholarships.
+  The first three are ordinary postings, so they keep the same record, score and
+  detail page; scholarships live in their own table and link to the funder.
+- Internships include the Simplify Summer 2027 and New-Grad lists, refreshed hourly.
+  Training is read from the index by title (trainee, apprentice, working student,
+  graduate programme); volunteering comes from VolunteerConnector and WordPress Jobs
+  and is kept out of the salary sort on purpose.
+- Scholarships come from five public feeds (Scholars4Dev, Scholarships Corner,
+  Opportunities Circle, Opportunities for Africans, Opportunity Desk). A deadline is
+  only trusted when the sentence names one; a bare year in a headline never becomes
+  a date. The sweep runs twice a day inside the regular scan.
+- `/openings` is the public half: internships, training and volunteering read
+  without an account, with register counts and search. Scholarships stay behind
+  the account.
 
 **The score**
 
@@ -107,8 +125,8 @@ Three rules shape the whole thing:
   opt-in, off by default, cached per posting
 - 10 colorways, each with light and dark; ⌘K command palette; keyboard-first
   feed (`j`/`k` move, `s` save, `x` dismiss)
-- A public reading room at `/jobs`: the same index with no account, no CV and
-  no install, so people can browse before they ever clone anything
+- Public reading rooms at `/jobs` and `/openings`: the same index with no account,
+  no CV and no install, so people can browse before they ever clone anything
 
 ---
 
@@ -125,8 +143,9 @@ npm start
 ```
 
 Open `http://localhost:4173`, create the first account, paste your CV, and press
-**Sweep everything**. The first scan against the 38 pre-configured company boards
-plus 17 public feeds takes a few minutes and yields tens of thousands of postings.
+**Sweep everything**. The first scan visits the 15,652-board directory through a
+rotating 1,200-board batch, plus public feeds, and yields tens of thousands of
+postings. Later sweeps pick up where the rotation left off.
 
 The server has **zero runtime npm dependencies**; `node_modules` exists only to
 build the frontend. If `web/dist` is already built, `npm start` alone is enough.
@@ -141,6 +160,35 @@ The image is `node:24-alpine`, builds the frontend in a first stage, and keeps
 SQLite in a named volume at `/data`. See `docker-compose.yml` for the two
 settings worth changing before a public box: `REGISTRATION` and `ADMIN_EMAIL`.
 
+### Put it live
+
+Sift is one Node process and one SQLite file. It does not belong on a serverless
+host with an ephemeral filesystem: a cold start would re-crawl boards and lose
+every score. The honest setup is a small VPS with a persistent disk:
+
+1. **Host** — Hetzner CX22 (2 vCPU, 4 GB) is enough for the crawler, the database
+   and Caddy. Fly.io, Railway or Render also work if you attach a 5 GB volume.
+2. **DNS** — point a subdomain at the box, e.g. `sift.example.com`. A subdomain
+   is free, keeps the brand on your own domain, and avoids the `sift.com` collision.
+   Cloudflare Registrar sells domains at cost; Porkbun is a fine alternative.
+3. **HTTPS** — Caddy in front, no certificate work:
+
+   ```
+   sift.example.com {
+     reverse_proxy 127.0.0.1:4173
+   }
+   ```
+
+4. **Environment** — before the first public boot set
+   `SECURE_COOKIES=true`, `TRUST_PROXY=true`, `REGISTRATION=invite` (or
+   `closed`), and `ADMIN_EMAIL`/`ADMIN_PASSWORD`. Remove the bootstrap password
+   after the account exists.
+5. **Run and back up** — `docker compose up -d`, then copy the `sift-data`
+   volume (or `data/sift.db`) somewhere else on a timer. That file is the app.
+
+If the machine is behind NAT, `cloudflared tunnel --url http://localhost:4173`
+gives a public HTTPS URL without opening a port. Do not put this on Vercel or
+Netlify: their functions have no durable SQLite, and the sweep takes minutes.
 ---
 
 ## Configuration
@@ -175,7 +223,7 @@ shown as *needs key* in Sources, never as a failed sweep.
 
 ```
  DISCOVER           VERIFY                 SCORE               TRACK
- 31 adapters   →   dedupe + liveness   →   rules → model   →   pipeline
+ 35 adapters   →   dedupe + liveness   →   rules → model   →   pipeline
 ```
 
 **Discover.** Each adapter knows one API shape. ATS boards are queried per
@@ -210,6 +258,7 @@ and Insights turns it into reply rate per source.
 | **Today** | What changed since yesterday: fresh postings, strong matches, follow-ups that are due, sweep status |
 | **Scout** | The best the index has found for your CV lately, re-checked every 30 seconds while "keep searching" is on |
 | **Feed** | Every posting, filterable by market, state, score, source and remote |
+| **Opportunities** | Four registers — internships, training, volunteering, scholarships — with live counts, search and deadline stamps; the first three also read publicly at `/openings` |
 | **Job** | The posting as prose, the fit panel with gates and CV evidence, the application workspace (CV and letter as PDF, ATS report, email, interview kit, outreach, negotiation) |
 | **Pipeline** | Five columns over the state log: saved, applied, interview, offer, closed |
 | **Sources** | Adapter health, company boards, board search, dataset import, sweep history |
@@ -254,7 +303,8 @@ node server/src/cli.ts repair        # recompute derived fields after an upgrade
 node server/src/cli.ts dedupe        # fold duplicates that predate the current rules
 node server/src/cli.ts verify 50     # fetch 50 postings, mark the closed ones
 node server/src/cli.ts discover acme.com   # which board answers for this name
-npm test                             # normaliser, dedupe, scoring and workspace tests
+node server/src/cli.ts opportunities # sweep the five scholarship feeds
+npm test # normaliser, dedupe, scoring, opportunities and workspace tests
 ```
 
 ---
@@ -274,7 +324,11 @@ GET  /api/jobs/:id/email  GET  /api/jobs/:id/interview  GET /api/jobs/:id/outrea
 GET  /api/jobs/:id/negotiation            GET /api/followups?within=7
 GET  /api/jobs/:id/documents/:kind/pdf?theme=paper&version=
 GET  /api/jobs/:id/documents/:kind/ats?version=
-GET  /api/stats           GET  /api/pipeline            GET /api/insights
+GET /api/opportunities?kind=internship|training|volunteer|scholarship&q=
+GET /api/public/jobs?q=&country=&remote=&sort= GET /api/public/jobs/:id
+GET /api/public/openings?kind=internship|training|volunteer&q=
+GET /api/public/stats
+GET /api/stats GET /api/pipeline GET /api/insights
 GET  /api/sources         POST /api/scan { scope? }     POST /api/sources/discover
 ```
 
@@ -321,6 +375,13 @@ web/src/
   i18n.ts         the whole language, en and fr
 data/             sift.db lives here; the only thing to back up
 ```
+
+## The name
+
+Sift is the verb: put a heap of postings through a mesh and keep what survives.
+The heap is 168,000 rows from 35 sources; the mesh is dedupe, liveness, gates and
+a score with a receipt. It is not an acronym. If one helps you remember it:
+**S**ource-first **I**ndex of **F**it and **T**racking.
 
 ## License
 

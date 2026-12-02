@@ -77,6 +77,6 @@ export const opportunitiesFr: Record<string, string> = {
   'No account. No CV. No install. Every opening links back to the board that published it.':
     'Sans compte. Sans CV. Sans installation. Chaque opportunité renvoie au site qui l’a publiée.',
 
-  'The three posting registers — internships, training and volunteering — also open at /openings without an account. Scholarships stay in the signed-in desk.':
-    'Les trois registres d’offres — stages, formation et bénévolat — s’ouvrent aussi sur /openings sans compte. Les bourses restent dans le bureau connecté.',
+  'The three posting registers — internships, training and volunteering — also open at /openings without an account, from the landing header or the public nav. Scholarships stay in the signed-in desk.':
+    'Les trois registres d’offres — stages, formation et bénévolat — s’ouvrent aussi sur /openings sans compte, depuis l’en-tête d’accueil ou la navigation publique. Les bourses restent dans le bureau connecté.',
 };
