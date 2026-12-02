@@ -17,13 +17,14 @@ type LandingProps = {
 
 const NAV: NavLink[] = [
   { href: '/jobs', label: 'Open roles', to: '/jobs' },
+  { href: '/openings', label: 'Openings', to: '/openings' },
   { href: '/updates', label: 'Updates', to: '/updates' },
   { href: '#method', label: 'Method' },
   { href: '#features', label: 'Features' },
   { href: '/install', label: 'Install', to: '/install' },
   { href: '#faq', label: 'FAQ' },
 ];
-const FOOTER_NAV: NavLink[] = [...NAV.slice(0, 4), { href: '#compare', label: 'Compare' }, NAV[4], NAV[5]];
+const FOOTER_NAV: NavLink[] = [...NAV.slice(0, 4), { href: '#compare', label: 'Compare' }, NAV[5], NAV[6]];
 
 const SOURCES = [
   'Greenhouse', 'Ashby', 'Lever', 'Workable', 'SmartRecruiters', 'Recruitee',
