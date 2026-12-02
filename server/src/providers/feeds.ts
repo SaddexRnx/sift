@@ -8,6 +8,7 @@
 import { fetchJson, fetchText, parseFeed, mapLimit } from '../core/fetch.ts';
 import { clean, decodeEntities, stripHtml } from '../core/normalize.ts';
 import type { Provider } from './types.ts';
+import type { JobInput } from '../core/upsert.ts';
 
 export const arbeitnow: Provider = {
   id: 'arbeitnow',
@@ -511,6 +512,39 @@ export const yubhub: Provider = {
   },
 };
 
+
+export function mapWordpressItem(item: ReturnType<typeof parseFeed>[number]): JobInput {
+  return {
+    provider: 'wordpressjobs',
+    externalId: item.link,
+    title: clean(decodeEntities(item.title), 200),
+    company: clean(item.author, 160) || 'WordPress Jobs',
+    location: 'Remote',
+    url: item.link,
+    description: stripHtml(item.description),
+    postedAt: item.date || null,
+    employmentType: 'Full-time',
+    remote: true,
+  };
+}
+
+export const wordpressjobs: Provider = {
+  id: 'wordpressjobs',
+  label: 'WordPress Jobs',
+  group: 'feed',
+  needsToken: false,
+  minGapMs: 300,
+  async fetch({ limit }) {
+    const xml = await fetchText('https://jobs.wordpress.net/feed/', {
+      accept: 'application/rss+xml, text/xml',
+      timeout: 25_000,
+    });
+    return parseFeed(xml)
+      .slice(0, Math.min(limit, 200))
+      .map(mapWordpressItem);
+  },
+};
+
 export const FEED_PROVIDERS: Provider[] = [
   themuse,
   arbeitnow,
@@ -525,4 +559,5 @@ export const FEED_PROVIDERS: Provider[] = [
   euStartups,
   remotejobs,
   yubhub,
+  wordpressjobs,
 ];

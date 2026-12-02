@@ -467,7 +467,7 @@ const EMPLOYMENT: [RegExp, string][] = [
 export function detectEmployment(text: string, given?: string): string | null {
   if (given) {
     const g = given.toLowerCase().replace(/\s+/g, '_');
-    if (['full_time', 'part_time', 'contract', 'internship', 'temporary', 'freelance'].includes(g)) return g;
+    if (['full_time', 'part_time', 'contract', 'internship', 'temporary', 'freelance', 'volunteer'].includes(g)) return g;
     if (/intern/.test(g)) return 'internship';
     if (/part/.test(g)) return 'part_time';
     if (/contract|temporary/.test(g)) return 'contract';

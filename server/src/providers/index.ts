@@ -11,9 +11,11 @@ import { ATS_PROVIDERS } from './ats.ts';
 import { FEED_PROVIDERS } from './feeds.ts';
 import { OPEN_FEED_PROVIDERS } from './openfeeds.ts';
 import { AGGREGATOR_PROVIDERS } from './aggregators.ts';
+import { simplify2027 } from './internships.ts';
+import { volunteerconnector } from './volunteer.ts';
 import { fetchText } from '../core/fetch.ts';
 
-export const ALL_PROVIDERS: Provider[] = [...ATS_PROVIDERS, ...FEED_PROVIDERS, ...OPEN_FEED_PROVIDERS, ...AGGREGATOR_PROVIDERS];
+export const ALL_PROVIDERS: Provider[] = [...ATS_PROVIDERS, ...FEED_PROVIDERS, simplify2027, volunteerconnector, ...OPEN_FEED_PROVIDERS, ...AGGREGATOR_PROVIDERS];
 
 export const PROVIDERS_BY_ID = new Map(ALL_PROVIDERS.map((p) => [p.id, p]));
 

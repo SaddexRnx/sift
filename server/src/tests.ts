@@ -682,3 +682,57 @@ test('language preferences default off, persist, and a cached translation needs 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── source lanes ────────────────────────────────────────────────────────────
+
+test('the internship list keeps only live, visible postings', async () => {
+  const { mapSimplifyListing } = await import('./providers/internships.ts');
+  const base = { company_name: 'Veeva', category: 'Software Engineering', terms: ['Summer 2027'], date_posted: 1775478019 };
+  const rows = [
+    { ...base, id: '1', title: 'Intern Software Engineer', url: 'https://careers.veeva.com/job/1', locations: ['Pleasanton, CA'], active: true, is_visible: true },
+    { ...base, id: '2', title: 'Closed Intern', url: 'https://example.com/2', active: false },
+    { ...base, id: '3', title: 'Hidden Intern', url: 'https://example.com/3', active: true, is_visible: false },
+    { ...base, id: '4', title: 'No URL Intern', active: true },
+  ];
+  const mapped = rows.map(mapSimplifyListing).filter((x): x is NonNullable<typeof x> => x !== null);
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].provider, 'simplify2027');
+  assert.equal(mapped[0].company, 'Veeva');
+  assert.equal(mapped[0].employmentType, 'Internship');
+  assert.equal(mapped[0].location, 'Pleasanton, CA');
+  assert.equal(mapped[0].postedAt, new Date(1775478019 * 1000).toISOString());
+});
+
+
+test('volunteer rows keep the organisation and drop unusable ones', async () => {
+  const { mapVolunteer } = await import('./providers/volunteer.ts');
+  const rows = [
+    { id: 1, title: 'Community Gardener', url: 'https://volunteerconnector.org/1', description: '<p>Plant things</p>', organization: { name: 'Green Co' }, remote_or_online: true },
+    { id: 2, title: '', url: 'https://volunteerconnector.org/2' },
+    { id: 3, title: 'No URL' },
+  ];
+  const mapped = rows.map(mapVolunteer).filter((x): x is NonNullable<typeof x> => x !== null);
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].company, 'Green Co');
+  assert.equal(mapped[0].employmentType, 'Volunteer');
+  assert.equal(mapped[0].description, 'Plant things');
+  assert.equal(mapped[0].remote, true);
+  assert.equal(mapped[0].location, 'Canada');
+});
+
+test('wordpress feed items become remote postings', async () => {
+  const { mapWordpressItem } = await import('./providers/feeds.ts');
+  const job = mapWordpressItem({ title: 'Theme Developer', link: 'https://jobs.wordpress.net/job/1', description: '<p>Build themes</p>', date: '2026-11-30T10:00:00Z', author: 'Acme' });
+  assert.equal(job.provider, 'wordpressjobs');
+  assert.equal(job.title, 'Theme Developer');
+  assert.equal(job.company, 'Acme');
+  assert.equal(job.description, 'Build themes');
+  assert.equal(job.remote, true);
+});
+
+
+test('a volunteering role keeps its own employment type', async () => {
+  const { detectEmployment } = await import('./core/normalize.ts');
+  assert.equal(detectEmployment('Accounting Manager', 'Volunteer'), 'volunteer');
+  assert.equal(detectEmployment('Volunteer Coordinator', 'Full-time'), 'full_time');
+});
