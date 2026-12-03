@@ -21,7 +21,8 @@ export function useTrackViews(enabled: boolean) {
     if (navigator.doNotTrack === '1' || (navigator as any).globalPrivacyControl === true) return;
     if (document.visibilityState === 'prerender') return;
     const now = new Date();
-    const minute = now.getHours() * 60 + now.getMinutes();
+    // The chart is by UTC hour, and the server checks the claim against UTC.
+ const minute = now.getUTCHours() * 60 + now.getUTCMinutes();
     const timer = setTimeout(() => {
       // A page left within a second was a bounce through a redirect, not a read.
       void api('/api/views', { method: 'POST', body: { path: location.pathname, minute } }).catch(() => {});
