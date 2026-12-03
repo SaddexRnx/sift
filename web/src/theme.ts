@@ -31,10 +31,12 @@ export const PALETTES: readonly Palette[] = [
   { id: 'night-desk', no: '10', name: 'Night Desk', mood: 'after hours', note: 'A lamp on a dark desk; the original after hours.', swatches: ['#111a16', '#ece4d3', '#e08a5f', '#9dc0a3', '#d8b061'] },
 ] as const;
 
-export const DEFAULT_PALETTE = 'hedgerow';
+export const DEFAULT_PALETTE = 'harbor';
 export const DEFAULT_MODE: Mode = 'light';
 
-const KEY_PALETTE = 'sift:palette';
+// Versioned once so every existing browser lands on the new default;
+// choices made after this point are still remembered per device.
+const KEY_PALETTE = 'sift:palette:v2';
 const KEY_MODE = 'sift:mode';
 
 type ThemeState = { palette: string; mode: Mode };

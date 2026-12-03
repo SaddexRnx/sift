@@ -64,7 +64,7 @@ export function Appearance() {
               
               <span className="palette-no">{p.no} · {tr(p.mood)}</span>
               <span className="palette-name">{p.name}</span>
-              {p.id === 'hedgerow' && <span className="palette-default">{tr("Default")}</span>}
+              {p.id === 'harbor' && <span className="palette-default">{tr("Default")}</span>}
               <span className="palette-swatches" aria-hidden="true">
                 {p.swatches.map((hex, i) => <i key={i} style={{ background: hex }} />)}
               </span>
