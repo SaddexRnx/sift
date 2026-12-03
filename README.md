@@ -361,7 +361,8 @@ GET /api/public/stats
 GET /api/stats GET /api/pipeline GET /api/insights
 GET /api/sources POST /api/scan { scope? } POST /api/sources/discover
 POST /api/views { path, minute } -> count one page view, anonymously
-GET /api/admin/analytics?days= GET /api/admin/analytics/export?days= (CSV)
+GET /api/admin/analytics?days=
+GET /api/admin/analytics/export?days=     -> the same rows as CSV
 DELETE /api/admin/analytics -> erase every stored page view
 ```
 
