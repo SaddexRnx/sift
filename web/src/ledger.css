@@ -1074,3 +1074,32 @@
 .settings-page .card .card { border-radius: 0; }
 .settings-page .btn { border-radius: 2px; }
 .settings-page .input, .settings-page .select { border-radius: 2px; }
+/* ─── Analytics ──────────────────────────────────────────────────────────────
+   One admin page of plain numbers. Bars are drawn with divs, not a chart
+   library: the bundle already ships without one, and 90 thin columns do not
+   need 40 KB of JavaScript to be honest. */
+.analytics-page .analytics-stat { display: flex; flex-direction: column; min-height: 118px; position: relative; }
+.analytics-stat-value { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 30px; line-height: 1.1; letter-spacing: -0.02em; color: var(--text); }
+.analytics-stat-sm { font-size: 20px; }
+.analytics-est { position: absolute; top: 12px; right: 14px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; }
+.analytics-quiet { border-color: var(--line); }
+.analytics-bars, .analytics-hours { display: flex; align-items: flex-end; gap: 2px; height: 132px; }
+.analytics-bars { gap: 1px; }
+.analytics-bar, .analytics-hour { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end; background: var(--hover-1); border-radius: 2px 2px 0 0; }
+.analytics-hour { border-radius: 2px; }
+.analytics-bar-fill, .analytics-hour-fill { width: 100%; background: var(--accent); border-radius: 2px 2px 0 0; min-height: 0; }
+.analytics-hour-fill { border-radius: 2px; opacity: 0.85; }
+.analytics-bar:hover .analytics-bar-fill, .analytics-hour:hover .analytics-hour-fill { background: var(--text); }
+.analytics-axis { display: flex; justify-content: space-between; margin-top: 8px; gap: 10px; }
+.analytics-kind { margin-bottom: 10px; }
+.analytics-kind:last-child { margin-bottom: 0; }
+.analytics-kind-track { height: 5px; background: var(--hover-1); border-radius: 999px; margin-top: 5px; overflow: hidden; }
+.analytics-kind-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.analytics-list { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--text-dim); line-height: 1.65; }
+.analytics-list li { margin-bottom: 6px; }
+.analytics-privacy { background: var(--surface); }
+@media (max-width: 860px) {
+  .analytics-bars { gap: 1px; }
+  .analytics-stat-value { font-size: 26px; }
+}
+

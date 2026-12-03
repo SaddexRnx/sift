@@ -6,6 +6,7 @@ import { Icon, useToast, Modal } from './ui.tsx';
 import AuthPage from './pages/Auth.tsx';
 import Landing from './pages/Landing.tsx';
 import { useTheme, toggleMode } from './theme.ts';
+import { useTrackViews } from './useViews.ts';
 
 // The login screen ships with the shell; everything behind it is fetched on
 // first visit. The application workspace alone is half the bundle, and a
@@ -20,6 +21,7 @@ const Sources = lazy(() => import('./pages/Sources.tsx'));
 const Insights = lazy(() => import('./pages/Insights.tsx'));
 const ProfilePage = lazy(() => import('./pages/Profile.tsx'));
 const SettingsPage = lazy(() => import('./pages/Settings.tsx'));
+const AnalyticsPage = lazy(() => import('./pages/Analytics.tsx'));
 const Onboarding = lazy(() => import('./pages/Onboarding.tsx'));
 const PublicOpportunities = lazy(() => import('./pages/PublicOpportunities.tsx'));
 const PublicJobs = lazy(() => import('./pages/PublicJobs.tsx'));
@@ -48,6 +50,7 @@ const NAV = [
 
 export default function App() {
   const me = useApi<Me>('/api/me');
+  useTrackViews(!!me.data);
   const location = useLocation();
   const [lang, setLang] = useState(getLocale());
 
@@ -163,6 +166,7 @@ export default function App() {
             <Route path="/pipeline" element={<Pipeline />} />
             <Route path="/sources" element={<Sources isAdmin={!!data.isAdmin} />} />
             <Route path="/insights" element={<Insights />} />
+ <Route path="/analytics" element={data.isAdmin ? <AnalyticsPage /> : <Navigate to="/today" replace />} />
             <Route path="/profile" element={<ProfilePage me={data} onSaved={() => me.reload()} />} />
             <Route path="/settings" element={<SettingsPage isAdmin={!!data.isAdmin} llm={!!data.llm} onSaved={() => me.reload()} lang={lang} onLang={changeLanguage} profile={data.profile} />} />
             <Route path="*" element={<NotFound />} />
@@ -306,6 +310,12 @@ function Rail({ stats, isAdmin }: {stats?: any;isAdmin: boolean;}) {
           <Icon name="settings" />
           <span>{tr("Settings")}</span>
         </NavLink>
+ {isAdmin &&
+ <NavLink to="/analytics" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+ <Icon name="chart" />
+ <span>{tr("Analytics")}</span>
+ </NavLink>
+ }
       </nav>
 
       <div className="rail-foot">
@@ -336,7 +346,8 @@ const TITLES: Record<string, string> = {
   '/insights': 'Insights',
   '/profile': 'Profile',
   '/settings': 'Settings',
-  '/welcome': 'Set up'
+  '/analytics': 'Analytics',
+ '/welcome': 'Set up'
 };
 
 function Bar({ onSearch, user, onLogout, isAdmin, llm, lang, onLang }: {onSearch: () => void;user: User;onLogout: () => void;isAdmin: boolean;llm: boolean;lang: string;onLang: (lang: string) => void;}) {

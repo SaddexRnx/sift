@@ -29,6 +29,7 @@ import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, 
 import { extractCvFacts } from './core/cv.ts';
 import { draftLocalLetter } from './core/tailor.ts';
 import { buildCvPrintHtml } from '../../web/src/core/cvDocument.ts';
+import { DailyEstimate, classifyPath, cleanRoute, csvCell, groupRoute, looksLikeAPageView } from './core/analytics.ts';
 
 // ── identity ────────────────────────────────────────────────────────────────
 
@@ -773,3 +774,106 @@ test('a scholarship row drops tracking and keeps its deadline', async () => {
   assert.equal(row.level, 'Master');
   assert.ok(!String(row.identity).includes('utm'));
 });
+
+// -- page views ---------------------------------------------------------------
+
+test('only a browser opening a page is counted as a page view', () => {
+ const browser = {
+ method: 'GET',
+ path: '/jobs',
+ accepts: 'text/html,application/xhtml+xml',
+ fetchMode: 'navigate',
+ fetchDest: 'document',
+ userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/131 Safari/537.36',
+ };
+ assert.equal(looksLikeAPageView(browser), true);
+ // An API call is not a page.
+ assert.equal(looksLikeAPageView({ ...browser, path: '/api/me', accepts: 'application/json' }), false);
+ // A subresource is not a page.
+ assert.equal(looksLikeAPageView({ ...browser, path: '/assets/index.js', fetchDest: 'script' }), false);
+ // A prefetch is not a read.
+ assert.equal(looksLikeAPageView({ ...browser, purpose: 'prefetch' }), false);
+ // A crawler and a script announce themselves; neither is a reader.
+ assert.equal(looksLikeAPageView({ ...browser, userAgent: 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' }), false);
+ assert.equal(looksLikeAPageView({ ...browser, userAgent: 'curl/8.4.0' }), false);
+ assert.equal(looksLikeAPageView({ ...browser, userAgent: '' }), false);
+ // POST is never a page view.
+ assert.equal(looksLikeAPageView({ ...browser, method: 'POST' }), false);
+});
+
+test('paths are grouped into page kinds, public and signed-in read differently', () => {
+ assert.equal(classifyPath('/', false), 'landing');
+ assert.equal(classifyPath('/jobs', false), 'public-jobs');
+ assert.equal(classifyPath('/jobs', true), 'feed');
+ assert.equal(classifyPath('/jobs/4021', false), 'public-posting');
+ assert.equal(classifyPath('/jobs/4021', true), 'posting');
+ assert.equal(classifyPath('/settings', true), 'settings');
+ assert.equal(classifyPath('/analytics', true), 'analytics');
+ assert.equal(classifyPath('/today', true), 'desk');
+});
+
+test('the app beacon counts a page open, and a reader who opts out is never counted', () => {
+ const beacon = { method: 'POST', path: '/feed', userAgent: 'Mozilla/5.0 (X11) Firefox/133.0' };
+ assert.equal(looksLikeAPageView(beacon, { beacon: true }), true);
+ // A beacon is only a page open when the route is one.
+ assert.equal(looksLikeAPageView({ ...beacon, path: '/api/jobs' }, { beacon: true }), false);
+ assert.equal(looksLikeAPageView({ ...beacon, path: 'feed' }, { beacon: true }), false);
+ assert.equal(looksLikeAPageView({ ...beacon, method: 'GET' }, { beacon: true }), false);
+ // A crawler does not become a reader by sending a JSON beacon.
+ assert.equal(looksLikeAPageView({ ...beacon, userAgent: 'Googlebot/2.1' }, { beacon: true }), false);
+ // Asking not to be measured is honoured on both halves of the count.
+ assert.equal(looksLikeAPageView({ ...beacon, dnt: '1' }, { beacon: true }), false);
+ assert.equal(looksLikeAPageView({ ...beacon, gpc: '1' }, { beacon: true }), false);
+ assert.equal(looksLikeAPageView({ method: 'GET', path: '/jobs', accepts: 'text/html', fetchMode: 'navigate', fetchDest: 'document', userAgent: 'Mozilla/5.0 (X11) Firefox/133.0', dnt: '1' }), false);
+});
+
+test('a client-supplied route is clamped, and a posting is stored as one page', () => {
+ assert.equal(cleanRoute('/jobs?a=b#top'), '/jobs');
+ assert.equal(cleanRoute('javascript:alert(1)'), '/');
+ assert.equal(cleanRoute(null), '/');
+ assert.equal(cleanRoute('/x'.repeat(400)).length, 160);
+ // The API is not a page: a script cannot file its own endpoint as read.
+ assert.equal(cleanRoute('/api/jobs'), '/');
+ assert.equal(cleanRoute('/api'), '/');
+ assert.equal(cleanRoute('/apis'), '/apis');
+ assert.equal(groupRoute('/jobs/42'), '/jobs/:id');
+ assert.equal(groupRoute('/jobs'), '/jobs');
+});
+
+test('the visitor estimate stays within a few percent of the truth', () => {
+ const day = new DailyEstimate('2026-12-05');
+ for (let i = 0; i < 500; i++) day.add('203.0.113.' + i);
+ // The same address twice is the same visitor.
+ assert.equal(day.add('203.0.113.7'), false);
+ const estimate = day.estimate();
+ assert.ok(Math.abs(estimate - 500) < 40, 'expected about 500, got ' + estimate);
+ // A day with nothing on it reads zero, not one.
+ assert.equal(new DailyEstimate('2026-12-06').estimate(), 0);
+});
+
+test('an estimate is rebuilt from its bitmap, so a restart does not reset today', () => {
+ const first = new DailyEstimate('2026-12-07');
+ for (let i = 0; i < 200; i++) first.add('198.51.100.' + i);
+ const restored = DailyEstimate.fromBuffer('2026-12-07', first.toBuffer());
+ restored.restoreSeen(first.seen);
+ assert.equal(restored.seen, 200);
+ assert.equal(restored.add('198.51.100.3'), false);
+ assert.ok(Math.abs(restored.estimate() - 200) < 20);
+});
+
+test('a stored page view holds no address, and a CSV cell cannot become a formula', () => {
+ const db = new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE page_views (day TEXT NOT NULL, hour INTEGER NOT NULL, route TEXT NOT NULL, kind TEXT NOT NULL, views INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, hour, route, kind))');
+ const bump = db.prepare('INSERT INTO page_views(day, hour, route, kind, views) VALUES(?,?,?,?,1) ON CONFLICT(day, hour, route, kind) DO UPDATE SET views = views + 1');
+ bump.run('2026-12-05', 9, '/jobs', 'public-jobs');
+ bump.run('2026-12-05', 9, '/jobs', 'public-jobs');
+ const columns = (db.prepare('PRAGMA table_info(page_views)').all() as any[]).map((c) => String(c.name)).sort();
+ assert.deepEqual(columns, ['day', 'hour', 'kind', 'route', 'views']);
+ assert.equal((db.prepare('SELECT views FROM page_views').get() as any).views, 2);
+ // A route that starts with '=' must not turn into a spreadsheet formula.
+ assert.equal(csvCell('=cmd|calc'), "'=cmd|calc");
+ assert.equal(csvCell('a,b'), '"a,b"');
+ assert.equal(csvCell('/jobs'), '/jobs');
+ db.close();
+});
+

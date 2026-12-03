@@ -2,8 +2,9 @@
  * The API. One file, because a router split into twelve files hides the shape
  * of the thing. Sections are marked; each handler is small on purpose.
  */
-import { createRouter, HttpError, bad, notFound, randomToken } from './http.ts';
-import { getDb, nowIso, setting, setSetting } from './db.ts';
+import { createRouter, HttpError, bad, notFound, randomToken, setCookie, parseCookies } from './http.ts';
+import { getDb, nowIso, setting, setSetting, withBusyRetry } from './db.ts';
+import { KEEP_DAYS, DailyEstimate, classifyPath, cleanRoute, csvCell, groupRoute, looksLikeAPageView, utcDay } from './core/analytics.ts';
 import {
   createSession, destroySession, requireUser, requireAdmin, createUser, verifyPassword,
   registrationMode, consumeInvite, markInvite, bootstrapAdmin, type User,
@@ -2330,6 +2331,237 @@ router.post('/api/ai/test', async (ctx) => {
   } catch (error: any) {
     throw new HttpError(502, error?.message || 'No connected model answered', 'ai_unavailable');
   }
+});
+
+// ─── Page views ─────────────────────────────────────────────────────────────
+
+const VIEW_COOKIE = 'sift_view';
+const VIEW_COOKIE_SECONDS = 2;
+// Long enough for '1st..10th of last month', short enough that a stale window
+// cannot be mistaken for an hour ago.
+const VIEW_SKEW_MS = 15 * 60 * 1000;
+const PRUNE_EVERY_MS = 60 * 60 * 1000;
+
+let estimate: DailyEstimate | null = null;
+let estimateTouched = 0;
+let lastPrune = Date.now();
+
+/**
+ * The IP is a parameter on purpose: it is used here to put one bit in a
+ * bitmap and nowhere else. It is never written to a row, a log or a file.
+ */
+function recordView(address: string) {
+  const day = utcDay();
+  if (!estimate || estimate.day !== day) {
+    const row = getDb().prepare('SELECT rows_seen, bits FROM visitor_estimates WHERE day = ?').get(day) as any;
+    estimate = DailyEstimate.fromBuffer(day, row?.bits ? Buffer.from(row.bits) : null);
+    estimate.restoreSeen(Number(row?.rows_seen) || 0);
+  }
+  return estimate.add(address);
+}
+
+function saveEstimate(force = false) {
+  if (!estimate) return;
+  const now = Date.now();
+  if (!force && (!estimate.takeChanged() || now - estimateTouched < 5000)) return;
+  estimateTouched = now;
+  withBusyRetry(() =>
+    getDb()
+      .prepare(
+        `INSERT INTO visitor_estimates(day, rows_seen, pages, bits, updated_at) VALUES(?,?,?,?,?)
+         ON CONFLICT(day) DO UPDATE SET rows_seen = excluded.rows_seen, pages = excluded.pages,
+         bits = excluded.bits, updated_at = excluded.updated_at`
+      )
+      .run(
+        estimate.day,
+        estimate.seen,
+        estimate.estimate(),
+        estimate.toBuffer(),
+        nowIso()
+      )
+  ).catch((e) => console.error('[analytics] could not save the visitor estimate', e?.message || e));
+}
+
+function pruneViews() {
+  const now = Date.now();
+  if (now - lastPrune < PRUNE_EVERY_MS) return;
+  lastPrune = now;
+  const cutoff = new Date(now - KEEP_DAYS * 864e5).toISOString().slice(0, 10);
+  const db = getDb();
+  db.prepare('DELETE FROM page_views WHERE day < ?').run(cutoff);
+  db.prepare('DELETE FROM visitor_estimates WHERE day < ?').run(cutoff);
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const sum = (rows: any[], field = 'views') => rows.reduce((n, r) => n + Number(r[field] || 0), 0);
+
+function daySeries(days: number) {
+  const db = getDb();
+  const now = Date.now();
+  const rows = db
+    .prepare(
+      `SELECT p.day, SUM(p.views) AS views, COALESCE(MAX(v.pages), 0) AS visitors
+       FROM page_views p LEFT JOIN visitor_estimates v ON v.day = p.day
+       WHERE p.day >= ? GROUP BY p.day`
+    )
+    .all(utcDay(new Date(now - (days - 1) * 864e5))) as any[];
+  const byDay = new Map(rows.map((r) => [String(r.day), r]));
+  const out: Array<{ day: string; weekday: string; views: number; visitors: number }> = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const at = new Date(now - i * 864e5);
+    const day = utcDay(at);
+    const row = byDay.get(day);
+    out.push({
+      day,
+      weekday: WEEKDAYS[at.getUTCDay()],
+      views: Number(row?.views || 0),
+      visitors: Number(row?.visitors || 0),
+    });
+  }
+  return out;
+}
+
+const count = (sql: string, ...params: any[]) =>
+  Number((getDb().prepare(sql).get(...params) as any)?.n || 0);
+
+router.get('/api/admin/analytics', (ctx) => {
+  requireAdmin(ctx);
+  const db = getDb();
+  const days = Math.max(1, Math.min(365, Number(ctx.query.get('days')) || 30));
+  // Save the in-memory estimate before reading, so the page agrees with itself.
+  saveEstimate(true);
+  const now = new Date();
+  const today = utcDay(now);
+  const yesterday = utcDay(new Date(now.getTime() - 864e5));
+  const since = utcDay(new Date(now.getTime() - (days - 1) * 864e5));
+  const monthStart = `${today.slice(0, 7)}-01`;
+  // Last calendar month, whatever day of the month it is now.
+  const lastMonthStart = utcDay(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)));
+  const lastMonthEnd = utcDay(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)));
+
+  const todayRows = db.prepare('SELECT hour, views FROM page_views WHERE day = ?').all(today) as any[];
+  const hourly = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    views: Number(todayRows.find((r) => Number(r.hour) === hour)?.views || 0),
+  }));
+
+  const topPages = db
+    .prepare(
+      'SELECT route, kind, SUM(views) AS views FROM page_views WHERE day >= ? GROUP BY route, kind ORDER BY views DESC LIMIT 15'
+    )
+    .all(since) as any[];
+  const kinds = db
+    .prepare('SELECT kind, SUM(views) AS views FROM page_views WHERE day >= ? GROUP BY kind ORDER BY views DESC')
+    .all(since) as any[];
+  const topRow = (dayText: string) => {
+    const row = db
+      .prepare('SELECT route, SUM(views) AS views FROM page_views WHERE day = ? GROUP BY route ORDER BY views DESC LIMIT 1')
+      .get(dayText) as any;
+    return row ? { route: row.route, views: Number(row.views) } : null;
+  };
+
+  return {
+    today,
+    days,
+    since,
+    todayViews: sum(todayRows),
+    yesterdayViews: count('SELECT SUM(views) AS n FROM page_views WHERE day = ?', yesterday),
+    sinceViews: count('SELECT SUM(views) AS n FROM page_views WHERE day >= ?', since),
+    todayVisitors: count('SELECT pages AS n FROM visitor_estimates WHERE day = ?', today),
+    sinceVisitors: count('SELECT SUM(pages) AS n FROM visitor_estimates WHERE day >= ?', since),
+    monthViews: count('SELECT SUM(views) AS n FROM page_views WHERE day >= ?', monthStart),
+    lastMonthViews: count('SELECT SUM(views) AS n FROM page_views WHERE day >= ? AND day <= ?', lastMonthStart, lastMonthEnd),
+    monthVisitors: count('SELECT SUM(pages) AS n FROM visitor_estimates WHERE day >= ?', monthStart),
+    allTimeViews: count('SELECT SUM(views) AS n FROM page_views'),
+    allTimeVisitors: count('SELECT SUM(pages) AS n FROM visitor_estimates'),
+    firstDay: (db.prepare('SELECT MIN(day) AS d FROM page_views').get() as any)?.d || null,
+    series: daySeries(Math.min(days, 90)),
+    hourly,
+    topToday: topRow(today),
+    topYesterday: topRow(yesterday),
+    topPages: topPages.map((r) => ({ route: r.route, kind: r.kind, views: Number(r.views) })),
+    kinds: kinds.map((r) => ({ kind: r.kind, views: Number(r.views) })),
+  };
+});
+/** The browser half of the count. Never fails: a page view is not worth an error. */
+router.post('/api/views', (ctx) => {
+ const raw = String(ctx.body?.path ?? '').trim();
+ const rawPath = raw.split('#')[0].split('?')[0];
+ // A script posting an endpoint is not a reader opening a page.
+ if (!rawPath.startsWith('/') || /^\/api(\/|$)/.test(rawPath)) return { counted: false, reason: 'not a page view' };
+ const route = cleanRoute(rawPath);
+ const headers = ctx.req.headers;
+ const isPage = looksLikeAPageView(
+ {
+ method: 'POST',
+ path: route,
+ userAgent: String(headers['user-agent'] || ''),
+ dnt: String(headers.dnt || ''),
+ gpc: String(headers['sec-gpc'] || ''),
+ },
+ { beacon: true }
+ );
+ if (!isPage) return { counted: false, reason: 'not a page view' };
+ if (ctx.user?.role === 'admin') return { counted: false, reason: 'admin' };
+ if (String(headers['sec-fetch-site'] || '') === 'cross-site') return { counted: false, reason: 'cross-site' };
+ // A two-second cookie is a throttle, not an identity: it stops a reload from
+ // becoming a second visit, holds a 1, and says nothing about the reader.
+ if (headers.cookie && parseCookies(headers.cookie)[VIEW_COOKIE]) {
+ return { counted: false, reason: 'already counted' };
+ }
+ if (!recordView(ctx.ip)) return { counted: false, reason: 'already counted' };
+ setCookie(ctx.res, VIEW_COOKIE, '1', { maxAge: VIEW_COOKIE_SECONDS, secure: process.env.SECURE_COOKIES === 'true' });
+ const today = utcDay();
+ const minutes = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
+ const claimed = Number(ctx.body?.minute);
+ const skewOk = Number.isFinite(claimed) && claimed >= 0 && claimed <= 1439 && Math.abs(claimed - minutes) * 60_000 <= VIEW_SKEW_MS;
+ const hour = Math.floor((skewOk ? claimed : minutes) / 60);
+ const kind = classifyPath(route, true);
+ void withBusyRetry(() =>
+ getDb()
+ .prepare(
+ `INSERT INTO page_views(day, hour, route, kind, views) VALUES(?,?,?,?,1)
+ ON CONFLICT(day, hour, route, kind) DO UPDATE SET views = views + 1`
+ )
+ .run(today, hour, route, kind)
+ ).catch((e) => console.error('[analytics] could not write a page view', e?.message || e));
+ saveEstimate();
+ pruneViews();
+ return { counted: true };
+});
+
+router.get('/api/admin/analytics/export', (ctx) => {
+  requireAdmin(ctx);
+  const days = Math.max(1, Math.min(366, Number(ctx.query.get('days')) || 30));
+  const since = utcDay(new Date(Date.now() - (days - 1) * 864e5));
+  const rows = getDb()
+    .prepare(
+      `SELECT p.day, p.hour, p.route, p.kind, p.views, COALESCE(v.pages, 0) AS visitors
+       FROM page_views p LEFT JOIN visitor_estimates v ON v.day = p.day
+       WHERE p.day >= ? ORDER BY p.day, p.hour`
+    )
+    .all(since) as any[];
+  const lines = ['day,hour,route,kind,views,day_visitors_estimate'];
+  for (const r of rows) {
+    lines.push([r.day, r.hour, r.route, r.kind, r.views, r.visitors].map(csvCell).join(','));
+  }
+  const body = Buffer.from(lines.join('\n') + '\n');
+  ctx.res.writeHead(200, {
+    'content-type': 'text/csv; charset=utf-8',
+    'content-disposition': `attachment; filename="sift-page-views-${since}-to-${utcDay()}.csv"`,
+    'content-length': String(body.length),
+    'cache-control': 'no-store',
+  });
+  ctx.res.end(body);
+  return undefined;
+});
+
+router.delete('/api/admin/analytics', (ctx) => {
+  requireAdmin(ctx);
+  getDb().exec('DELETE FROM page_views; DELETE FROM visitor_estimates;');
+  estimate = null;
+  return { ok: true };
 });
 
 // ─── Admin ──────────────────────────────────────────────────────────────────

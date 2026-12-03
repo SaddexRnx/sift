@@ -224,7 +224,30 @@ CREATE INDEX IF NOT EXISTS jobs_open_seniority ON jobs(seniority) WHERE liveness
 CREATE INDEX IF NOT EXISTS jobs_open_remote ON jobs(remote) WHERE liveness <> 'gone';
 CREATE INDEX IF NOT EXISTS jobs_open_salary ON jobs(COALESCE(salary_max, salary_min, 0)) WHERE liveness <> 'gone';
 
-  CREATE TABLE IF NOT EXISTS job_translations (
+  -- Page views, counted without identifying anyone. One row per (day, hour,
+-- route, page kind); no address, no cookie and no user id is ever written.
+-- See core/analytics.ts for the rule this table exists to keep.
+CREATE TABLE IF NOT EXISTS page_views (
+day TEXT NOT NULL,
+hour INTEGER NOT NULL,
+route TEXT NOT NULL,
+kind TEXT NOT NULL,
+views INTEGER NOT NULL DEFAULT 0,
+PRIMARY KEY (day, hour, route, kind)
+);
+
+-- One row a day: the estimated distinct visitors, the pages seen, and the
+-- 64 KiB bitmap of hashed addresses the estimate is computed from. The bitmap
+-- is pruned with its day and cannot be reversed into an address.
+CREATE TABLE IF NOT EXISTS visitor_estimates (
+day TEXT PRIMARY KEY,
+rows_seen INTEGER NOT NULL DEFAULT 0,
+pages INTEGER NOT NULL DEFAULT 0, -- the visitor estimate for the day
+bits BLOB,
+updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS job_translations (
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     lang TEXT NOT NULL,
     source_hash TEXT NOT NULL,
@@ -258,22 +281,7 @@ CREATE INDEX IF NOT EXISTS jobs_open_salary ON jobs(COALESCE(salary_max, salary_
     PRIMARY KEY (user_id, job_id)
   );
   CREATE INDEX IF NOT EXISTS uj_state ON user_jobs(user_id, state, score DESC);
-  CREATE INDEX IF NOT EXISTS uj_feed ON user_jobs(user_id, job_id, score DESC, state, vetoed);
-  -- The scored feed orders by score and stops at the page size; this partial
-  -- index lets SQLite walk the top scores without a temp b-tree over every
-  -- scored row the user has.
-  CREATE INDEX IF NOT EXISTS uj_score ON user_jobs(user_id, score DESC) WHERE score IS NOT NULL AND vetoed = 0;
-  -- Today's shortlist sorts a user's scored postings and keeps a page. Sorting
-  -- them meant reading ~29k user_jobs rows (and their text) on every visit; this
-  -- index carries the sort keys and the ids, so the top 200 come off the index
-  -- untouched. It is deliberately not partial: SQLite only uses a partial index
-  -- when the query proves the predicate, and a plain index costs nothing here.
-  CREATE INDEX IF NOT EXISTS uj_top ON user_jobs(user_id, score DESC, updated_at DESC, job_id, state);
-  -- "N results" above the feed counts scored rows. Through uj_score that still
-  -- meant one random table page per row (2.5 s on a cold cache); carrying the
-  -- two predicate columns makes it an index-only walk.
-  CREATE INDEX IF NOT EXISTS uj_count ON user_jobs(user_id, score, vetoed, state);
-
+  
 -- Scholarships and programmes are not postings: they carry a deadline rather
 -- than a start date, a funder rather than an employer, and they must never be
 -- scored into the job feed. One table, one deadline index, no join to jobs.
@@ -439,6 +447,25 @@ CREATE INDEX IF NOT EXISTS opportunities_deadline ON opportunities(kind, deadlin
   // The body hash a score was computed from. A sweep re-scores only postings
   // whose text actually changed, instead of the whole 4,000-row window.
   add('user_jobs', 'scored_hash', 'scored_hash TEXT');
+d.exec(`
+-- These three indexes name "vetoed", so they can only be created once the
+-- column above exists; on a fresh database the schema block would run first.
+CREATE INDEX IF NOT EXISTS uj_feed ON user_jobs(user_id, job_id, score DESC, state, vetoed);
+  -- The scored feed orders by score and stops at the page size; this partial
+  -- index lets SQLite walk the top scores without a temp b-tree over every
+  -- scored row the user has.
+  CREATE INDEX IF NOT EXISTS uj_score ON user_jobs(user_id, score DESC) WHERE score IS NOT NULL AND vetoed = 0;
+  -- Today's shortlist sorts a user's scored postings and keeps a page. Sorting
+  -- them meant reading ~29k user_jobs rows (and their text) on every visit; this
+  -- index carries the sort keys and the ids, so the top 200 come off the index
+  -- untouched. It is deliberately not partial: SQLite only uses a partial index
+  -- when the query proves the predicate, and a plain index costs nothing here.
+  CREATE INDEX IF NOT EXISTS uj_top ON user_jobs(user_id, score DESC, updated_at DESC, job_id, state);
+  -- "N results" above the feed counts scored rows. Through uj_score that still
+  -- meant one random table page per row (2.5 s on a cold cache); carrying the
+  -- two predicate columns makes it an index-only walk.
+  CREATE INDEX IF NOT EXISTS uj_count ON user_jobs(user_id, score, vetoed, state);
+`);
   add('provider_health', 'last_found', 'last_found INTEGER NOT NULL DEFAULT 0');
   add('provider_health', 'last_new', 'last_new INTEGER NOT NULL DEFAULT 0');
 

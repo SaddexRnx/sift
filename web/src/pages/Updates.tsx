@@ -24,8 +24,22 @@ type Release = {
 };
 
 const RELEASES: Release[] = [
-{
-version: 'v3',
+ {
+ version: 'v4',
+ date: '2026-12-03',
+ title: 'A count of readers, kept without a dossier.',
+ deck: 'An admin page that answers one question - how many people opened the index, and what they read - and stores nothing that could answer a different one.',
+ entries: [
+ { kind: 'added', text: "Analytics at /analytics, visible only to the admin: page views today, yesterday and this month, estimated distinct visitors, the daily bar chart, the most visited pages, the public/signed-in split and an hour-by-hour view of today." },
+ { kind: 'added', text: "Visitors are estimated, never identified. The address behind a visit is hashed into a 64 KiB bitmap for that day, the bitmap answers whether this one has been seen before, and the address is dropped with the request. It reads 500 as 499." },
+ { kind: 'added', text: "Export the page views as CSV, or delete every stored count with one button. Old counts are pruned automatically after 400 days." },
+ { kind: 'changed', text: "Only a browser opening a page is counted: API calls, assets, 404s, redirects, prefetches and the admin's own visits are ignored, and so is a reader who sends Do Not Track." },
+ { kind: 'changed', text: "The last cookie question settled: the only cookie set by a page view lasts two seconds and holds a 1, so a reload is not a second visit. No identifier, no third-party script, no country." },
+ { kind: 'removed', text: "Nothing. The count adds to the desk; it does not replace anything." },
+ ],
+ },
+ {
+ version: 'v3',
 date: '2026-12-02',
 title: 'Four registers, one desk.',
 deck: 'Scholarships, internships, training and volunteering now share a page. Adapters: 31 → 35; scholarships no longer pretend to be postings.',

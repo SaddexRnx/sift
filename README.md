@@ -265,6 +265,7 @@ and Insights turns it into reply rate per source.
 | **Insights** | Reply rate per source, applications by company, boards that stopped answering |
 | **Profile** | Targets, skills, languages, gates, CV; saving re-derives the facts and re-ranks the index |
 | **Settings** | Account, model connections, sweep cadence, people and invites |
+| **Analytics** | Admin only: page views, estimated visitors, most-read pages, and the privacy note that says what is never kept |
 
 ---
 
@@ -290,6 +291,35 @@ the whole directory rotates without hammering every ATS on every run. Set
   a free key, and France Travail is the official source for France.
 - **No cloud dependency.** Nothing leaves the machine unless you add a model
   key, and then only the posting text you explicitly send.
+
+---
+
+## What the count does not keep
+
+The Analytics page answers one question - how many people opened the index, and
+which pages they read - and it is built so that it cannot answer another. Every
+visit is written as one anonymous tally row: a day, an hour, a route, a page kind,
+a count. There is no column for an address, a cookie, an account, a referrer or a
+country, because none of them are stored.
+
+- **Visitors are estimated, not counted.** Telling people apart needs a memory of
+  who has been seen. A visit address is hashed into a 64 KiB bitmap for that day;
+  the bitmap answers "have I seen this one before?" and cannot be turned back
+  into an address. It reads 500 visitors as 499, and the page marks every figure
+  that comes from it as *estimated*.
+- **Only a browser opening a page counts.** API calls, static assets, 404s,
+  redirects, prefetches and searches are never counted. A crawler that announces
+  itself is skipped, so a scripted flood cannot inflate the numbers.
+- **A reader who asks not to be measured is not measured.** DNT: 1 and Sec-GPC: 1
+  are honoured by the browser half of the count.
+- **One cookie, two seconds, no identifier.** It holds a 1, so a reload is not a
+  second visit, and it expires before the next thing you read.
+- **Old counts are deleted.** Rows and their bitmaps are pruned after 400 days, the
+  admin's own visits are not counted, and *Delete data* erases everything on demand.
+
+The page is admin-only and hidden from every other account. To turn the count off
+entirely, remove the useTrackViews call in web/src/app.tsx and delete
+web/src/useViews.ts; the endpoint then has no caller and the table stays empty.
 
 ---
 
@@ -329,7 +359,10 @@ GET /api/public/jobs?q=&country=&remote=&sort= GET /api/public/jobs/:id
 GET /api/public/openings?kind=internship|training|volunteer&q=
 GET /api/public/stats
 GET /api/stats GET /api/pipeline GET /api/insights
-GET  /api/sources         POST /api/scan { scope? }     POST /api/sources/discover
+GET /api/sources POST /api/scan { scope? } POST /api/sources/discover
+POST /api/views { path, minute } -> count one page view, anonymously
+GET /api/admin/analytics?days= GET /api/admin/analytics/export?days= (CSV)
+DELETE /api/admin/analytics -> erase every stored page view
 ```
 
 ---
