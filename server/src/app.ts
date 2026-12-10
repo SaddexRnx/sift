@@ -2510,23 +2510,29 @@ router.post('/api/views', (ctx) => {
  if (headers.cookie && parseCookies(headers.cookie)[VIEW_COOKIE]) {
  return { counted: false, reason: 'already counted' };
  }
- if (!recordView(ctx.ip)) return { counted: false, reason: 'already counted' };
+ // Every page open is a view, including a reader's second page of the day.
+ // The bitmap only answers 'a new address or a returning one?'; it must not
+ // decide whether this page read is written, or a visitor's whole session
+ // would show up as their landing page alone.
+ const freshVisitor = recordView(ctx.ip);
  setCookie(ctx.res, VIEW_COOKIE, '1', { maxAge: VIEW_COOKIE_SECONDS, secure: process.env.SECURE_COOKIES === 'true' });
  const today = utcDay();
  const minutes = new Date().getUTCHours() * 60 + new Date().getUTCMinutes();
  const claimed = Number(ctx.body?.minute);
  const skewOk = Number.isFinite(claimed) && claimed >= 0 && claimed <= 1439 && Math.abs(claimed - minutes) * 60_000 <= VIEW_SKEW_MS;
  const hour = Math.floor((skewOk ? claimed : minutes) / 60);
- const kind = classifyPath(route, true);
+ const kind = classifyPath(route, !!ctx.user);
+ // One posting is one page for a reader: keep /jobs/:id, not 90,000 ids.
+ const page = groupRoute(route);
  void withBusyRetry(() =>
  getDb()
  .prepare(
  `INSERT INTO page_views(day, hour, route, kind, views) VALUES(?,?,?,?,1)
  ON CONFLICT(day, hour, route, kind) DO UPDATE SET views = views + 1`
  )
- .run(today, hour, route, kind)
+ .run(today, hour, page, kind)
  ).catch((e) => console.error('[analytics] could not write a page view', e?.message || e));
- saveEstimate();
+ if (freshVisitor) saveEstimate();
  pruneViews();
  return { counted: true };
 });

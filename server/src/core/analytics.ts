@@ -50,7 +50,7 @@ export const PAGE_KINDS = [
   'pipeline',
   'posting',
   'onboarding',
- 'analytics',
+  'analytics',
 ] as const;
 
 export type PageKind = (typeof PAGE_KINDS)[number];
@@ -64,7 +64,7 @@ export function classifyPath(path: string, signedIn: boolean): PageKind {
   if (path === '/openings') return 'openings';
   if (path === '/jobs') return signedIn ? 'feed' : 'public-jobs';
   if (/^\/jobs\/\d+$/.test(path)) return signedIn ? 'posting' : 'public-posting';
-if (path === '/analytics') return 'analytics';
+  if (path === '/analytics') return 'analytics';
   if (path === '/updates') return 'updates';
   if (path === '/install') return 'install';
   if (path === '/auth') return 'auth';
