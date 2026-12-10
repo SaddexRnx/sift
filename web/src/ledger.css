@@ -902,7 +902,7 @@
 /* Application desk */
 .application-workspace {
   margin-top: 40px; padding: 0;
-  border-top: 2px solid var(--ink);
+  border-top: 2px solid var(--line-strong);
   background: transparent;
 }
 .packet-hero {
@@ -964,7 +964,7 @@
 .checkline { display: flex; align-items: center; gap: 5px; color: var(--text-faint); font-size: 10.5px; }
 .document-body > .tiny { line-height: 1.5; }
 
-.email-sheet { margin-top: 26px; padding-top: 22px; border-top: 2px solid var(--ink); }
+.email-sheet { margin-top: 26px; padding-top: 22px; border-top: 2px solid var(--line-strong); }
 .email-sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 22px; margin-bottom: 16px; }
 .email-sheet h3, .sheet-head h3, .timeline-sheet h3 { margin: 2px 0 4px; font: 500 26px/1.1 var(--serif); letter-spacing: -.025em; }
 .email-sheet-head p { margin: 0; max-width: 62ch; color: var(--text-faint); font-size: 11.5px; line-height: 1.55; }
