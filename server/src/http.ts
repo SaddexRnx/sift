@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 export type Ctx = {
   req: IncomingMessage;
@@ -52,13 +53,23 @@ export const unauthorized = (msg = 'Sign in first') => new HttpError(401, msg, '
 export const forbidden = (msg = 'Not allowed') => new HttpError(403, msg, 'forbidden');
 export const notFound = (msg = 'Not found') => new HttpError(404, msg, 'not_found');
 
-export function json(res: ServerResponse, status: number, data: unknown) {
-  const body = Buffer.from(JSON.stringify(data));
-  res.writeHead(status, {
+export function json(res: ServerResponse, status: number, data: unknown, req?: IncomingMessage) {
+  const raw = Buffer.from(JSON.stringify(data));
+  // One kind of response is large: a hand of deck cards. Over a slow link that
+  // is the difference between a deck and a skeleton, so compress it when the
+  // client says it can, and never pay for compression on the small ones.
+  const accepts = String(req?.headers['accept-encoding'] || '');
+  const body = raw.length > 8192 && /\bgzip\b/.test(accepts) ? gzipSync(raw, { level: 6 }) : raw;
+  const headers: Record<string, string | number> = {
     'content-type': 'application/json; charset=utf-8',
     'content-length': String(body.length),
     'cache-control': 'no-store',
-  });
+  };
+  if (body !== raw) {
+    headers['content-encoding'] = 'gzip';
+    headers['vary'] = 'accept-encoding';
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -257,8 +268,8 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
       try {
         const out = await hit.handler(ctx);
         if (res.writableEnded) return;
-        if (out === undefined) return json(res, 200, { ok: true });
-        return json(res, 200, out);
+        if (out === undefined) return json(res, 200, { ok: true }, req);
+        return json(res, 200, out, req);
       } catch (e) {
         const err = e as HttpError;
         const status = err.status || 500;

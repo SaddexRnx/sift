@@ -19,7 +19,7 @@ export default function PublicHeader({
 }: {
   lang: string;
   onLang: (lang: string) => void;
-  current: 'jobs' | 'openings' | 'install' | 'updates';
+  current: 'jobs' | 'openings' | 'swipe' | 'likes' | 'install' | 'updates';
 }) {
   const [open, setOpen] = useState(false);
   const burger = useRef<HTMLButtonElement>(null);
@@ -63,6 +63,7 @@ export default function PublicHeader({
   const links: Array<{ href: string; label: string; current?: boolean }> = [
     { href: '/', label: 'Home' },
     { href: '/jobs', label: 'Open roles', current: current === 'jobs' },
+    { href: '/swipe', label: 'The deck', current: current === 'swipe' || current === 'likes' },
   { href: '/openings', label: 'Openings', current: current === 'openings' },
     { href: '/updates', label: 'Updates', current: current === 'updates' },
     { href: '/install', label: 'Install', current: current === 'install' },

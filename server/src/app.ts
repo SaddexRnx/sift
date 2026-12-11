@@ -684,10 +684,34 @@ router.get('/api/opportunities', (ctx) => {
 });
 
 /**
- * The public opening desk. Internships, training and volunteering are ordinary
- * postings, so they are public: no account stands between a reader and a job.
- * Scholarships stay behind the account; they are someone else's list.
+ * The deck behind /swipe. Deliberately a small sample: the browser learns from
+ * what the reader keeps and asks again, so a handful of cards is enough, and a
+ * sample keeps the first card on screen fast on a cold cache.
  */
+const DECK_SAMPLE = 400;
+// A card shows a gist; the whole description belongs to /jobs/:id.
+/** The opening line a card shows. Long enough for a paragraph, short enough that\n * a hand of cards stays a small payload; the rest of the posting is one click away. */
+const SENTENCE_CHARS = 620;
+
+/**
+ * A card has to be worth a swipe. Postings without a country cannot be sorted
+ * by market, and postings too thin to summarize are a blank card with a title;
+ * both are dropped before the reader ever sees them.
+ */
+function publicDeckCards(ids: number[]): any[] {
+  if (!ids.length) return [];
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id, title, company, location, country, remote, seniority, salary_min, salary_max,
+              currency, posted_at, first_seen_at, source, employment_type, department, liveness,
+              substr(replace(replace(description, char(10), ' '), char(13), ' '), 1, ${SENTENCE_CHARS}) AS gist
+         FROM jobs WHERE id IN (${ids.map(() => '?').join(',')})`
+    )
+    .all(...ids) as any[];
+  const byId = new Map(rows.map((row) => [Number(row.id), row]));
+  return ids.map((id) => byId.get(id)).filter(Boolean);
+}
 function publicOpeningWhere(kind: string, q: string) {
   const column =
     kind === 'internship'
@@ -740,6 +764,58 @@ router.get('/api/public/openings', (ctx) => {
       counts: publicOpeningCounts(db),
       items: rows,
       hasMore: offset + rows.length < total,
+      generatedAt: nowIso(),
+    };
+  });
+});
+
+/**
+ * One deal for the swipe deck: the freshest postings, plus a random sample, so
+ * a regular visitor meets new cards instead of the same first twenty every day.
+ * The ordering is a constant, which is what lets this take the date index.
+ * Cards the reader has already swiped are dropped in the browser.
+ */
+router.get('/api/public/deck', (ctx) => {
+  // The client names its card size; this mirrors it, only to bound the work. A
+  // page is a sample, not a filter: it keeps asking for more until a wrist gives out.
+  const limit = Math.min(120, Math.max(1, Math.floor(Number(ctx.query.get('limit') || 60)) || 60));
+  const page = Math.min(999, Math.max(0, Math.floor(Number(ctx.query.get('page') || 0)) || 0));
+  const cacheKey = `deck:${limit}:${page}`;
+  return publicCached(cacheKey, () => {
+    const db = getDb();
+    const fresh = db
+      .prepare(
+        `SELECT id FROM jobs INDEXED BY jobs_new
+          WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> ''
+            AND length(COALESCE(description, '')) >= 200
+          ORDER BY COALESCE(posted_at, first_seen_at) DESC, id DESC
+          LIMIT ?`
+      )
+      .all(limit) as Array<{ id: number }>;
+    // A sample that follows the same index, so it costs one indexed walk.
+    const sample = db
+      .prepare(
+        `SELECT id FROM jobs INDEXED BY jobs_new
+          WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> ''
+            AND length(COALESCE(description, '')) >= 200
+          ORDER BY abs(random() % ${DECK_SAMPLE}) DESC, id DESC
+          LIMIT ? OFFSET ?`
+      )
+      .all(limit, page * limit) as Array<{ id: number }>;
+    const ids: number[] = [];
+    const seen = new Set<number>();
+    for (const row of [...sample, ...fresh]) {
+      const id = Number(row.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+    }
+    const summary = snapshot();
+    const total = Number((db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any)?.n || summary.open);
+    return {
+      cards: publicDeckCards(ids),
+      total,
+      open: summary.open,
       generatedAt: nowIso(),
     };
   });

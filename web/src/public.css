@@ -557,3 +557,369 @@
 .pub-search { display: flex; align-items: center; gap: 10px; margin: 20px 0 6px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--ink-2); color: var(--text-faint); }
 .pub-search:focus-within { border-color: var(--brass); color: var(--text); }
 .pub-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+/* ── The deck ───────────────────────────────────────────────────────────────
+   A stack of postings. The face is paper, the two cards behind it are the next
+   two in hand, and the swipe is a real drag: the card leans and the stamp shows
+   what letting go will do. Motion is short and only ever on the top card. */
+/* The deck page shares the document with the app shell, and the shell can leave
+   inherited text state behind (a size class, a no-wrap body). Nothing on these
+   pages asks for either, so pin both at the root: the browser's own text size and
+   text that wraps. */
+html.deck-open { font-size: 100%; white-space: normal; }
+.deck-page { --deck-w: 404px; --deck-h: 512px; }
+.deck-main { max-width: 1240px; padding-bottom: 40px; }
+.deck-page .public-header { position: sticky; top: 0; }
+.deck-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px 40px; margin: 34px 0 0; flex-wrap: wrap; }
+.deck-head > div:first-child { flex: 1 1 420px; min-width: 0; }
+.deck-page .deck-head h1 {
+  margin: 10px 0 0; font-family: var(--land-serif); font-weight: 400; font-size: clamp(36px, 4.6vw, 58px);
+  line-height: .96; letter-spacing: -.04em;
+}
+.deck-head h1 em { font-style: italic; color: var(--brass-text); }
+.deck-deck { margin: 14px 0 0; max-width: 54ch; font-size: 13.5px; line-height: 1.65; color: var(--text-dim); }
+/* The heads size themselves to their text: as flex items they would otherwise
+   stretch to the block and wrap nothing, a line of type as wide as the page. */
+.deck-page .deck-head { align-items: flex-start; }
+.deck-page .deck-head > div:first-child { flex: 1 1 420px; }
+/* A flex or grid item's minimum width is its content; on a phone the heading,
+   the intro and the tabs must be allowed to be narrower than their text. */
+.deck-page .deck-head h1,
+.deck-page .deck-deck,
+.deck-page .deck-tabs,
+.deck-page .deck-filters,
+.deck-page .likes-head h1,
+.deck-page .likes-head p,
+.deck-page .pub-kicker,
+.deck-page .deck-head > div,
+.deck-page .deck-tab,
+.deck-page .deck-tab em,
+.deck-page .deck-stage,
+.deck-page .deck-empty,
+.deck-page .deck-skeleton,
+.deck-page .deck-rail { max-width: 100%; min-width: 0; }
+.deck-page .deck-head h1,
+.deck-page .deck-deck,
+.deck-page .deck-tabs,
+.deck-page .deck-filters { align-self: flex-start; }
+.deck-tabs { display: flex; align-items: center; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--ink-2); }
+.deck-tab {
+  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 13px; border: 0; border-radius: 999px;
+  background: none; font-size: 12px; color: var(--text-dim); cursor: pointer;
+}
+.deck-tab em { font-family: var(--land-mono); font-style: normal; font-size: 10px; color: var(--text-faint); }
+.deck-tab:hover { color: var(--text); }
+.deck-tab.is-on { background: var(--brass-soft); color: var(--text); }
+.deck-tab-likes { border-left: 1px solid var(--line); border-radius: 0 999px 999px 0; padding-left: 14px; }
+
+/* The three questions a reader actually asks, answered before the hand is dealt.
+   Plain selects: they are keyboard- and phone-native, and a visitor who came to
+   read postings should not have to learn a control to see fewer of them. */
+.deck-filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;
+  margin: 26px 0 0; padding: 12px 0; border-block: 1px solid var(--line);
+}
+.deck-filter { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.deck-filter > span {
+  font-family: var(--land-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-faint);
+}
+.deck-filter select {
+  min-width: 0; max-width: 100%; height: 30px; padding: 0 26px 0 10px; border: 1px solid var(--line);
+  border-radius: 7px; background: var(--ink-2); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 14px) 13px, calc(100% - 9px) 13px;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.deck-filter select:hover { border-color: var(--line-strong); }
+.deck-filter select:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.deck-filter-count {
+  display: inline-flex; align-items: center; gap: 12px; margin: 0 0 0 auto;
+  font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums;
+}
+.deck-filter-clear {
+  border: 0; background: none; padding: 0; cursor: pointer; color: var(--brass-text);
+  font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 3px;
+}
+.deck-filter-clear:hover { color: var(--text); }
+
+.deck-stage-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 48px; align-items: start; margin: 30px 0 0; }
+.deck-stage {
+  position: relative; height: var(--deck-h); width: 100%; max-width: 500px; margin: 0 auto;
+  display: flex; justify-content: center; align-items: stretch;
+  perspective: 1400px;
+  /* How much room a card really has here: 404px on a desktop, less on a phone,
+     without ever trusting the viewport (which includes the scrollbar). A
+     container this size also keeps the media queries above out of it. */
+  container-type: inline-size;
+}
+.deck-card, .deck-under {
+  position: absolute; top: 0; left: 0; right: 0; margin-inline: auto;
+  --card-w: min(var(--deck-w), 100%);
+  width: var(--card-w); height: var(--deck-h);
+  border-radius: 16px; background: var(--ink-2); border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 40px -26px rgba(0, 0, 0, .55), 0 2px 0 rgba(255, 255, 255, .02) inset;
+  will-change: transform;
+}
+.deck-card {
+  cursor: grab; touch-action: pan-y; z-index: 3; transform-origin: 50% 120%;
+  transition: transform .3s var(--ease), opacity .3s var(--ease), box-shadow .3s var(--ease);
+}
+.deck-card:hover { box-shadow: 0 26px 54px -28px rgba(0, 0, 0, .6), 0 2px 0 rgba(255, 255, 255, .02) inset; }
+.deck-card.is-dragging { cursor: grabbing; }
+.deck-under { pointer-events: none; width: calc(var(--card-w) - 24px); }
+/* The cards behind are only an edge: a sliver of paper peeking out above the
+   top card, with no content of their own, so the eye and the screen reader stay
+   on the card being judged. Their height is set in the rules below. */
+.deck-under { overflow: hidden; }
+.deck-under-1 { transform: translateY(-12px) scale(.975); opacity: .8; z-index: 2; height: calc(var(--deck-h) - 18px); }
+.deck-under-2 { transform: translateY(-24px) scale(.95); opacity: .55; z-index: 1; height: calc(var(--deck-h) - 36px); }
+
+
+.deck-card { overflow: hidden; }
+.deck-card-face { display: flex; flex-direction: column; min-height: 100%; padding: 22px 24px 18px; overflow: hidden; border-radius: 16px; }
+.deck-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.deck-kicker { font-family: var(--land-mono); font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-faint); }
+.deck-fit {
+  display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px;
+  font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .02em;
+  border: 1px solid var(--line); color: var(--text-faint);
+}
+.deck-fit.is-like { border-color: color-mix(in srgb, var(--sage) 55%, transparent); color: var(--sage); background: var(--sage-soft); }
+.deck-fit.is-pass { border-color: color-mix(in srgb, var(--rose) 40%, transparent); color: var(--rose); }
+.deck-card-head { display: flex; gap: 16px; align-items: flex-start; margin: 18px 0 0; }.deck-score {
+  flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; align-self: flex-start;
+  width: 62px; height: 62px; border-radius: 50%; border: 1.5px solid var(--sage);
+  color: var(--sage); background: var(--sage-soft);
+}
+.deck-score.is-empty { border-color: var(--line-strong); color: var(--text-faint); background: none; }
+.deck-score-num { font-family: var(--land-serif); font-size: 24px; line-height: 1; letter-spacing: -.02em; }
+.deck-score-cap { font-family: var(--land-mono); font-size: 7.5px; letter-spacing: .04em; text-transform: uppercase; margin-top: 2px; }
+.deck-card-title { min-width: 0; }
+.deck-company { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
+.deck-company svg { flex: none; opacity: .7; }
+.deck-dot { color: var(--text-faint); }
+.deck-source { font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .02em; color: var(--text-faint); }
+.deck-card-title h3 { margin: 0; font-family: var(--land-serif); font-weight: 500; font-size: 25px; line-height: 1.12; letter-spacing: -.02em; color: var(--text); }
+.deck-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-dim); }
+.deck-facts li { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.deck-facts svg { flex: none; color: var(--text-faint); }
+.deck-money { font-family: var(--land-mono); font-size: 11.5px; color: var(--text); }
+.deck-gist {
+  margin: 14px 0 0; font-size: 12.5px; line-height: 1.62; color: var(--text-dim);
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
+}
+.deck-words { display: flex; flex-wrap: wrap; gap: 5px; margin: 14px 0 0; }
+.deck-word {
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line);
+  font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .02em; color: var(--text-faint);
+}
+.deck-word.is-liked { color: var(--sage); border-color: color-mix(in srgb, var(--sage) 45%, transparent); }
+.deck-word.is-passed { text-decoration: line-through; }
+.deck-card-foot { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+.deck-why { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; flex: 1; }
+.deck-chip {
+  display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 4px;
+  font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .02em; white-space: nowrap;
+}
+.deck-chip.is-like { background: var(--sage-soft); color: var(--sage); }
+.deck-chip.is-pass { background: var(--rose-soft); color: var(--rose); }
+.deck-why-hint { flex: 1; font-size: 10.5px; color: var(--text-faint); font-style: italic; }
+.deck-open { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; font-size: 11.5px; color: var(--brass-text); cursor: pointer; white-space: nowrap; }
+.deck-open:hover { color: var(--text); }
+/* The company's initial, large and faint, behind the bottom of the card: the
+   closest thing to a portrait a posting gets, without using anyone's face. */
+.deck-watermark {
+  position: absolute; right: 18px; bottom: 40px; z-index: 0; pointer-events: none;
+  font-family: var(--land-serif); font-size: 230px; line-height: 1; font-weight: 400;
+  color: var(--brass); opacity: .05; letter-spacing: -.06em;
+}
+.deck-card-face > *:not(.deck-watermark) { position: relative; z-index: 1; }
+.deck-facts li.deck-fact-word { padding: 0 7px; border-radius: 4px; background: var(--hover-1); font-family: var(--land-mono); font-size: 10px; letter-spacing: .02em; color: var(--text-faint); }
+.deck-page .deck-sheet { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); }
+.deck-page .deck-sheet > div { display: flex; flex-direction: column; gap: 1px; padding: 5px 0; min-width: 0; }
+.deck-page .deck-sheet dt { font-family: var(--land-mono); font-size: 8px; letter-spacing: .13em; text-transform: uppercase; color: var(--text-faint); }
+.deck-page .deck-sheet dd { margin: 0; font-size: 12.5px; line-height: 1.35; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-page .deck-sheet dd { font-variant-numeric: tabular-nums; }
+.deck-unstated { color: var(--text-faint); font-style: italic; }
+.deck-stamp {
+  position: absolute; top: 26px; padding: 6px 14px; border: 2.5px solid currentColor; border-radius: 6px;
+  font-family: var(--land-mono); font-size: 18px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+  transform: rotate(-11deg); pointer-events: none;
+}
+.deck-stamp-kept { left: 26px; color: var(--sage); }
+.deck-stamp-passed { right: 26px; color: var(--rose); transform: rotate(11deg); }
+.deck-stamp-open { left: 50%; margin-left: -40px; color: var(--brass); transform: rotate(0); }
+
+.deck-skeleton { width: 100%; max-width: var(--deck-w); height: var(--deck-h); border-radius: 16px; background: var(--hover-1); animation: deck-shimmer 1.6s ease-in-out infinite; }
+@keyframes deck-shimmer { 0%, 100% { opacity: .5; } 50% { opacity: .9; } }
+.deck-empty {
+  width: 100%; max-width: var(--deck-w); min-height: 300px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 10px;
+  padding: 32px; border: 1px dashed var(--line-strong); border-radius: 16px; background: var(--ink-2);
+}
+.deck-empty h2 { margin: 0; font-family: var(--land-serif); font-weight: 500; font-size: 24px; line-height: 1.15; letter-spacing: -.02em; }
+.deck-empty p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--text-dim); }
+.deck-empty-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+
+.deck-rail { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
+.deck-learned { border-top: 1px solid var(--line); padding-top: 12px; }
+.deck-rail-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font-size: 11.5px; color: var(--text-dim); }
+.deck-rail-head em { font-family: var(--land-mono); font-style: normal; font-size: 10px; color: var(--text-faint); }
+.deck-learned-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.deck-learned-list li { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 12px; color: var(--text-dim); }
+.deck-learned-list li:hover { background: var(--hover-1); }
+.deck-learned-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-learned-list li.is-like .deck-learned-name { color: var(--text); }
+.deck-learned-count { display: inline-flex; gap: 6px; font-family: var(--land-mono); font-size: 10px; }
+.deck-learned-count .is-like { color: var(--sage); font-weight: 500; }
+.deck-learned-count .is-pass { color: var(--text-faint); font-weight: 500; }
+.deck-forget { opacity: 0; border: 0; background: none; padding: 2px; color: var(--text-faint); cursor: pointer; line-height: 0; border-radius: 4px; transition: opacity .15s ease; }
+.deck-learned-list li:hover .deck-forget, .deck-sheet-list li:hover .deck-forget, .deck-forget:focus-visible { opacity: 1; }
+.deck-forget:hover { color: var(--rose); }
+.deck-rail-empty { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--text-faint); }
+.deck-rail-figs { display: flex; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 12px 0; }
+.deck-rail-figs div { display: flex; flex-direction: column; gap: 2px; }
+.deck-rail-figs span { font-family: var(--land-mono); font-size: 8.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-faint); }
+.deck-rail-figs b { font-family: var(--land-serif); font-weight: 500; font-size: 19px; color: var(--text); }
+.deck-privacy { display: flex; gap: 7px; margin: 0; font-size: 10.5px; line-height: 1.55; color: var(--text-faint); }
+.deck-privacy svg { flex: none; margin-top: 1px; }
+
+.deck-controls { display: flex; justify-content: center; gap: 10px; margin: 22px 0 0; }
+.deck-btn {
+  display: inline-flex; align-items: center; gap: 7px; height: 44px; padding: 0 19px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: var(--ink-2); color: var(--text-dim);
+  font-size: 12.5px; cursor: pointer; transition: transform .14s var(--ease), border-color .14s ease, color .14s ease, background .14s ease;
+}
+.deck-btn:disabled { opacity: .45; cursor: default; }
+.deck-btn:not(:disabled):hover { transform: translateY(-1px); color: var(--text); }
+.deck-btn:not(:disabled):active { transform: translateY(0) scale(.97); }
+.deck-btn-pass:not(:disabled):hover { border-color: var(--rose); color: var(--rose); }
+.deck-btn-keep:not(:disabled):hover { border-color: var(--sage); color: var(--sage); }
+.deck-btn-undo:not(:disabled):hover { border-color: var(--brass); color: var(--brass-text); }
+.deck-btn-read { display: none; }
+.deck-keys { margin: 12px 0 0; text-align: center; font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .03em; color: var(--text-faint); }
+
+.deck-more { margin: 46px 0 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.deck-upnext { display: grid; gap: 0; margin-top: 10px; }
+.deck-upnext-row { display: grid; gap: 2px; padding: 9px 0; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; color: var(--text-dim); }
+.deck-upnext-row:hover { color: var(--text); }
+.deck-upnext-title { font-size: 13px; }
+.deck-upnext-meta { font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .02em; color: var(--text-faint); }
+.deck-upnext-empty { margin: 12px 0 0; font-size: 11.5px; color: var(--text-faint); }
+
+.deck-toast {
+  position: fixed; z-index: 60; left: 50%; bottom: 26px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 18px; border-radius: 10px;
+  background: var(--ink-3); border: 1px solid var(--line-strong); color: var(--text);
+  box-shadow: var(--shadow); font-size: 12.5px; max-width: min(92vw, 520px);
+  animation: deck-toast-in .22s var(--ease);
+}
+.deck-toast button { border: 1px solid var(--line-strong); background: none; color: var(--brass-text); border-radius: 6px; padding: 3px 9px; font-size: 11.5px; cursor: pointer; }
+.deck-toast button:hover { color: var(--text); border-color: var(--brass); }
+@keyframes deck-toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+.deck-dock {
+  position: fixed; z-index: 40; right: 22px; bottom: 22px; display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--line-strong);
+  background: var(--ink-2); color: var(--text-dim); font-size: 11.5px; box-shadow: var(--shadow);
+}
+.deck-dock:hover { color: var(--text); border-color: var(--brass); }
+
+.deck-sheet-scrim { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; justify-content: center; background: color-mix(in srgb, var(--ink-0) 55%, transparent); backdrop-filter: blur(3px); }
+.deck-sheet {
+  width: min(680px, 100%); max-height: 82vh; overflow: auto; padding: 24px 26px 20px;
+  background: var(--ink-1); border: 1px solid var(--line-strong); border-radius: 16px 16px 0 0;
+  box-shadow: var(--shadow); animation: deck-toast-in .22s var(--ease);
+}
+.deck-sheet header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.deck-sheet h2 { margin: 6px 0 0; font-family: var(--land-serif); font-weight: 500; font-size: 24px; letter-spacing: -.02em; }
+.deck-sheet-note { margin: 12px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-dim); max-width: 62ch; }
+.deck-sheet-list { margin: 16px 0 0; padding: 0; list-style: none; }
+.deck-sheet-list li { display: grid; grid-template-columns: minmax(90px, 150px) minmax(60px, 1fr) auto auto; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.deck-sheet-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-sheet-bar { height: 4px; border-radius: 999px; background: var(--rose-soft); overflow: hidden; }
+.deck-sheet-bar i { display: block; height: 100%; background: var(--sage); }
+.deck-sheet-count { font-family: var(--land-mono); font-size: 10px; color: var(--text-faint); }
+.deck-sheet footer { display: flex; justify-content: flex-end; margin-top: 16px; }
+/* ── Likes ──────────────────────────────────────────────────────────────── */
+.likes-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 28px; margin: 34px 0 0; flex-wrap: wrap; }
+.likes-head h1 { margin: 10px 0 0; font-family: var(--land-serif); font-weight: 500; font-size: clamp(34px, 4.4vw, 54px); line-height: .98; letter-spacing: -.03em; }
+.likes-head h1 em { font-style: italic; color: var(--brass-text); }
+.likes-deck { margin: 14px 0 0; max-width: 56ch; font-size: 13.5px; line-height: 1.65; color: var(--text-dim); }
+.likes-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.land-btn.is-danger { border-color: var(--rose); color: var(--rose); }
+.likes-bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 24px 0 0; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.likes-filter { display: inline-flex; gap: 2px; }
+.likes-filter button { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid transparent; background: none; font-size: 12px; color: var(--text-dim); cursor: pointer; }
+.likes-filter button em { font-family: var(--land-mono); font-style: normal; font-size: 10px; color: var(--text-faint); }
+.likes-filter button.is-on { border-color: var(--line-strong); color: var(--text); background: var(--ink-2); }
+.likes-note { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 10.5px; color: var(--text-faint); }
+.likes-checking { font-family: var(--land-mono); font-size: 9.5px; }
+.likes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; margin: 22px 0 0; }
+.like-card {
+  display: flex; flex-direction: column; padding: 16px 17px 12px; border-radius: 12px;
+  border: 1px solid var(--line-strong); background: var(--ink-2);
+  transition: border-color .16s ease, transform .16s var(--ease);
+}
+.like-card:hover { border-color: color-mix(in srgb, var(--brass) 45%, var(--line-strong)); transform: translateY(-2px); }
+.like-card.is-gone { opacity: .72; }
+.like-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.like-company { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.like-company svg { flex: none; opacity: .7; }
+.like-score { flex: none; display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--sage) 50%, transparent); background: var(--sage-soft); color: var(--sage); font-family: var(--land-serif); font-size: 14px; }
+.like-card h2 { margin: 10px 0 0; font-family: var(--land-serif); font-weight: 500; font-size: 19px; line-height: 1.2; letter-spacing: -.015em; }
+.like-card h2 a:hover { color: var(--brass-text); }
+.like-facts { display: flex; flex-wrap: wrap; gap: 5px 12px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 11.5px; color: var(--text-dim); }
+.like-facts li { display: inline-flex; align-items: center; gap: 5px; }
+.like-facts svg { flex: none; color: var(--text-faint); }
+.like-words { display: flex; gap: 5px; margin: 12px 0 0; flex-wrap: wrap; }
+.like-words span { padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); font-family: var(--land-mono); font-size: 9.5px; color: var(--text-faint); }
+.like-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 12px; }
+.like-status { display: inline-flex; align-items: center; gap: 4px; font-family: var(--land-mono); font-size: 9.5px; letter-spacing: .03em; color: var(--text-faint); }
+.like-status.is-gone { color: var(--rose); }
+.like-source { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--land-mono); font-size: 9.5px; color: var(--text-faint); text-align: right; }
+.like-foot .iconbtn { flex: none; }
+.likes-empty { margin: 34px 0 0; padding: 34px; border: 1px dashed var(--line-strong); border-radius: 14px; max-width: 620px; }
+.likes-empty h2 { margin: 8px 0 0; font-family: var(--land-serif); font-weight: 500; font-size: 26px; letter-spacing: -.02em; }
+.likes-empty p { margin: 10px 0 18px; font-size: 13px; line-height: 1.65; color: var(--text-dim); }
+
+/* The deck and the likes sheet share a name prefix by accident of history:
+   .deck-sheet is the face's fact list, .deck-sheet-* is the "what it learned"
+   dialog. The card's version comes last and is scoped to the page, so the
+   dialog's box never lands on the card's face. */
+.deck-page .deck-sheet {
+  width: auto; max-height: none; overflow: visible; padding: 10px 0 0;
+  background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  box-shadow: none; animation: none;
+}
+
+/* Breakpoints for the deck and the likes page. Kept last so they win. */
+@media (max-width: 1120px) {
+  .deck-stage-wrap { grid-template-columns: minmax(0, 1fr); gap: 30px; }
+  .deck-head > div:first-child { flex-basis: 100%; }
+  .deck-rail { max-width: 500px; margin: 0 auto; width: 100%; }
+  .deck-learned-list li { padding: 7px 6px; }
+  .deck-forget { opacity: 1; }
+}
+@media (max-width: 560px) {
+  .deck-page { --deck-h: 430px; }
+  .deck-head, .likes-head { gap: 18px; }
+  .deck-tabs { width: 100%; justify-content: space-between; flex-wrap: wrap; border-radius: 12px; }
+  .deck-tab { padding: 0 10px; }
+  .deck-card-face { padding: 18px 18px 14px; }
+  .deck-card-title h3 { font-size: 21px; }
+  .deck-score { width: 54px; height: 54px; }
+  .deck-score-num { font-size: 20px; }
+  .deck-btn { height: 42px; padding: 0 14px; }
+  .deck-btn span { display: none; }
+  .deck-btn-read { display: inline-flex; }
+  .deck-sheet { border-radius: 16px; }
+  .deck-sheet-list li { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .deck-sheet-bar { display: none; }
+  .likes-grid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .deck-card, .deck-toast, .deck-sheet, .like-card { transition: none; animation: none; }
+  .deck-skeleton { animation: none; }
+}
+

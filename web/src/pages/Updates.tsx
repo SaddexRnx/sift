@@ -25,6 +25,21 @@ type Release = {
 
 const RELEASES: Release[] = [
  {
+ version: 'v5',
+ date: '2026-12-11',
+ title: 'The deck, and a way to narrow it.',
+ deck: 'Thirty thousand postings, one card at a time, judged by dragging. What you keep is remembered on your device, and the hand can be narrowed to a country, a level or a week before it is dealt.',
+ entries: [
+ { kind: 'added', text: "The deck at /swipe is open to visitors: swipe right to keep a posting, left to pass, up to read it, or use the arrow keys. Drag the card, or press the buttons if dragging is not for you." },
+ { kind: 'added', text: "The deck learns from what you keep: a country, a level, a pay band, remote or on-site, and the words in a title. A plain-English list of what it learned sits beside the cards, and any belief can be dropped in one click." },
+ { kind: 'added', text: "Filters before the hand is dealt: where (remote, or any country this deal holds), up to which level, and how fresh - this week or this month. It says how many postings match, and clears in one click." },
+ { kind: 'added', text: "Likes at /likes: everything you kept, newest first, with the date and whether the posting is still open. Remove one, or forget them all." },
+ { kind: 'changed', text: "Filtering runs in your browser, after the page arrives. The request for a deal is the same for everyone: no country, no cookie and no identifier travels with it, so the server cannot tell who narrowed what." },
+ { kind: 'changed', text: "Nothing about a visitor is stored on the server. Swipes, likes and filters live in this browser's storage and nowhere else." },
+ { kind: 'removed', text: "Nothing. The desk is unchanged." },
+ ],
+ },
+ {
  version: 'v4',
  date: '2026-12-03',
  title: 'A count of readers, kept without a dossier.',

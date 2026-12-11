@@ -27,6 +27,8 @@ const PublicOpportunities = lazy(() => import('./pages/PublicOpportunities.tsx')
 const PublicJobs = lazy(() => import('./pages/PublicJobs.tsx'));
 const Updates = lazy(() => import('./pages/Updates.tsx'));
 const Install = lazy(() => import('./pages/Install.tsx'));
+const PublicDeck = lazy(() => import('./pages/PublicDeck.tsx'));
+const PublicLikes = lazy(() => import('./pages/PublicLikes.tsx'));
 
 type Me = {
   user: User | null;
@@ -95,6 +97,10 @@ export default function App() {
               ? tr('Posting')
               : path === '/install'
                 ? tr('Install Sift')
+                : path === '/swipe'
+                  ? tr('The deck')
+                  : path === '/likes'
+                    ? tr('Likes')
                 : path === '/openings'
                   ? tr('Openings')
                 : path === '/updates'
@@ -126,6 +132,12 @@ export default function App() {
     if (path === '/install') {
       return <Suspense fallback={<Splash />}><Install lang={lang} onLang={changeLanguage} /></Suspense>;
     }
+    if (path === '/swipe') {
+      return <Suspense fallback={<Splash />}><PublicDeck lang={lang} onLang={changeLanguage} /></Suspense>;
+    }
+    if (path === '/likes') {
+      return <Suspense fallback={<Splash />}><PublicLikes lang={lang} onLang={changeLanguage} /></Suspense>;
+    }
     if (path === '/openings') {
     return <Suspense fallback={<Splash />}><PublicOpportunities lang={lang} onLang={changeLanguage} /></Suspense>;
   }
@@ -136,6 +148,8 @@ export default function App() {
     return <Landing lang={lang} onLang={changeLanguage} registration={data?.registration} />;
   }
 
+  if (location.pathname === '/swipe') return <Navigate to='/opportunities' replace />;
+  if (location.pathname === '/likes') return <Navigate to='/opportunities' replace />;
   if (location.pathname === '/openings') return <Suspense fallback={<Splash />}><PublicOpportunities lang={lang} onLang={changeLanguage} /></Suspense>;
   if (location.pathname === '/updates') return <Suspense fallback={<Splash />}><Updates lang={lang} onLang={changeLanguage} /></Suspense>;
  if (location.pathname === '/auth') return <Navigate to="/today" replace />;
@@ -340,6 +354,8 @@ const TITLES: Record<string, string> = {
   '/feed': 'Feed',
  '/updates': 'Updates',
  '/openings': 'Openings',
+ '/swipe': 'The deck',
+ '/likes': 'Likes',
  '/opportunities': 'Opportunities',
   '/pipeline': 'Pipeline',
   '/sources': 'Sources',

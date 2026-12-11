@@ -30,6 +30,30 @@ import { extractCvFacts } from './core/cv.ts';
 import { draftLocalLetter } from './core/tailor.ts';
 import { buildCvPrintHtml } from '../../web/src/core/cvDocument.ts';
 import { DailyEstimate, classifyPath, cleanRoute, csvCell, groupRoute, looksLikeAPageView } from './core/analytics.ts';
+import {
+  EMPTY_DECK,
+  affinity,
+  deal,
+  facetsOf,
+  learned,
+  loadDeck,
+  reasons,
+  recordSwipe,
+  salaryBand,
+  saveDeck,
+  undo,
+  unlearn,
+  type Card,
+} from '../../web/src/core/taste.ts';
+import {
+  NO_FILTERS,
+  activeCount,
+  applyFilters,
+  countriesIn,
+  levelOf,
+  loadFilters,
+  saveFilters,
+} from '../../web/src/core/deckFilters.ts';
 
 // ── identity ────────────────────────────────────────────────────────────────
 
@@ -877,3 +901,175 @@ test('a stored page view holds no address, and a CSV cell cannot become a formul
  db.close();
 });
 
+
+// ── the deck ─────────────────────────────────────────────────────────────────
+
+/** A card shaped like /api/public/deck returns them. */
+function card(id: number, patch: Partial<Card> = {}): Card {
+  return {
+    id, title: 'Backend Engineer', company: 'Acme', location: 'Berlin, Germany', country: 'DE',
+    remote: 0, seniority: 'senior', salary_min: 60000, salary_max: 85000, currency: 'EUR',
+    posted_at: null, first_seen_at: '2026-12-01T00:00:00.000Z', source: 'acme_board',
+    liveness: 'open', ...patch,
+  };
+}
+/** localStorage, enough of it for the deck's one key. */
+function memoryStorage() {
+  const data = new Map<string, string>();
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
+    data,
+  };
+}
+
+test('a salary band is read from the top of the range, and junk is not a salary', () => {
+  assert.equal(salaryBand(60000, 90000), 'salary-80-120k');
+  assert.equal(salaryBand(45000, null), 'salary-30-50k');
+  assert.equal(salaryBand(null, 120000), 'salary-120k-plus');
+  // The crawler sometimes files a visit count where money belongs.
+  assert.equal(salaryBand(0, 2), 'salary-unstated');
+  assert.equal(salaryBand(0, 0), 'salary-unstated');
+});
+
+test('a card carries the things a reader decides on, and the title words are pair first', () => {
+  const keys = facetsOf(card(1, { title: 'Senior Product Manager' })).map((f) => f.key);
+  assert.ok(keys.includes('country:DE'));
+  assert.ok(keys.includes('onsite'));
+  assert.ok(keys.includes('level:senior'));
+  assert.ok(keys.includes('salary-80-120k'));
+  assert.ok(keys.includes('company:acme'));
+  assert.ok(keys.includes('source:acme_board'));
+  assert.ok(keys.indexOf('word:product manager') < keys.indexOf('word:senior'));
+  // A posting with nothing but a title still yields the one thing it says.
+  assert.deepEqual(facetsOf({ id: 2, title: 'Driver', company: '' }).map((f) => f.key), ['onsite', 'salary-unstated', 'word:driver']);
+});
+
+test('liking teaches the deck, and it explains a card from the numbers that rank it', () => {
+  let deck = EMPTY_DECK;
+  for (let i = 1; i <= 6; i += 1) deck = recordSwipe(deck, card(i, { remote: 1 }), 'kept');
+  const germanRemote = card(50, { remote: 1 });
+  const frenchOnsite = card(51, { remote: 0, country: 'FR' });
+  assert.ok(affinity(deck, germanRemote) > affinity(deck, frenchOnsite), 'a liked shape must outrank an unseen one');
+  const why = reasons(deck, germanRemote);
+  assert.ok(why.length > 0 && why[0].value > 0);
+  assert.ok(why.some((r) => r.key === 'remote' && r.kept === 6));
+  assert.equal(deck.keptCount, 6);
+});
+
+test('passing registers an aversion, never a negative count', () => {
+  let deck = EMPTY_DECK;
+  for (let i = 1; i <= 4; i += 1) deck = recordSwipe(deck, card(i, { country: 'GB' }), 'passed', 1000 + i);
+  const gb = affinity(deck, card(60, { country: 'GB' }));
+  const de = affinity(deck, card(61, { country: 'DE' }));
+  assert.ok(gb < 0 && de > gb);
+  assert.equal(deck.passedCount, 4);
+  // Undo gives the vote back exactly.
+  const back = undo(deck);
+  assert.equal(back.cardId, 4);
+  assert.equal(back.state.passedCount, 3);
+  assert.equal(back.state.passed['country:GB'], 3);
+  assert.equal(back.state.swipes['4'], undefined);
+});
+
+test('a card is never dealt twice, and a fresh deck keeps the order it was given', () => {
+  const cards = [card(1), card(2), card(3), card(4)];
+  const fresh = deal(cards, EMPTY_DECK, {}, 3);
+  assert.deepEqual(fresh.map((c) => c.id), [1, 2, 3]);
+  let deck = EMPTY_DECK;
+  deck = recordSwipe(deck, cards[0], 'kept');
+  const seen = Object.fromEntries(Object.entries(deck.swipes));
+  const again = deal(cards, deck, seen, 4);
+  assert.ok(!again.some((c) => c.id === 1), 'a swiped card must not come back');
+});
+
+test('a swipe survives a reload, and swallowing a belief leaves the swipes alone', () => {
+  const store = memoryStorage();
+  (globalThis as any).localStorage = store;
+  let deck = EMPTY_DECK;
+  deck = recordSwipe(deck, card(7, { remote: 1 }), 'kept', 1000);
+  deck = recordSwipe(deck, card(8, { country: 'GB' }), 'passed', 2000);
+  saveDeck(deck);
+  const reloaded = loadDeck();
+  assert.equal(reloaded.keptCount, 1);
+  assert.equal(reloaded.passedCount, 1);
+  assert.deepEqual(reloaded.saved, [7]);
+  assert.equal(reloaded.kept['remote'], 1);
+  const forgotten = unlearn(reloaded, 'remote');
+  assert.equal(forgotten.kept['remote'], undefined);
+  assert.equal(forgotten.swipes['7'].verdict, 'kept');
+  assert.equal(learned(forgotten).some((row) => row.key === 'remote'), false);
+  // Flipping a card withdraws the old vote instead of adding a second one.
+  const flipped = recordSwipe(reloaded, card(7, { remote: 1 }), 'passed', 3000);
+  assert.deepEqual(flipped.saved, []);
+  assert.equal(flipped.keptCount, 0);
+  assert.equal(flipped.kept['remote'], undefined);
+  // Garbage in storage must not break the page.
+  store.setItem('sift:deck:v1', '{not json');
+  assert.deepEqual(loadDeck(), EMPTY_DECK);
+  delete (globalThis as any).localStorage;
+});
+// ── deck filters ────────────────────────────────────────────────────────────
+
+test('a country filter keeps only that country, and remote is its own answer', () => {
+  const cards = [
+    card(1, { country: 'DE' }),
+    card(2, { country: 'us' }),
+    card(3, { country: 'US', remote: 1 }),
+    card(4, { country: null, remote: 1 }),
+  ];
+  assert.deepEqual(applyFilters(cards, { where: 'us', level: 'any', fresh: 'any' }).map((c) => c.id), [2, 3]);
+  // Remote is not a country: it must not be treated as ISO "RE".
+  assert.deepEqual(applyFilters(cards, { where: 'remote', level: 'any', fresh: 'any' }).map((c) => c.id), [3, 4]);
+  assert.equal(applyFilters(cards, NO_FILTERS).length, 4);
+});
+
+test('level is read from the title, and junior means no more senior than that', () => {
+  assert.equal(levelOf('Senior Backend Engineer'), 'senior');
+  assert.equal(levelOf('Sr. Data Analyst'), 'senior');
+  assert.equal(levelOf('Junior Designer'), 'junior');
+  assert.equal(levelOf('Design Intern'), 'junior');
+  assert.equal(levelOf('Backend Engineer'), 'mid');
+  const cards = [
+    card(1, { title: 'Backend Intern' }),
+    card(2, { title: 'Backend Engineer' }),
+    card(3, { title: 'Staff Backend Engineer' }),
+  ];
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'junior', fresh: 'any' }).map((c) => c.id), [1]);
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'mid', fresh: 'any' }).map((c) => c.id), [1, 2]);
+  assert.equal(applyFilters(cards, { where: '', level: 'senior', fresh: 'any' }).length, 3);
+});
+
+test('freshness uses the posting date, falls back to first seen, and drops undated cards', () => {
+  const now = Date.now();
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const cards = [
+    card(1, { posted_at: ago(2) }),
+    card(2, { posted_at: ago(20) }),
+    card(3, { posted_at: null, first_seen_at: ago(3) }),
+    card(4, { posted_at: null, first_seen_at: null }),
+  ];
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'any', fresh: 'week' }).map((c) => c.id), [1, 3]);
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'any', fresh: 'month' }).map((c) => c.id), [1, 2, 3]);
+});
+
+test('the country picker lists real codes, most common first', () => {
+  const places = countriesIn([
+    card(1, { country: 'DE' }), card(2, { country: 'de' }), card(3, { country: 'US' }),
+    card(4, { country: null }), card(5, { country: 'remote' }),
+  ]);
+  assert.deepEqual(places, [{ code: 'de', count: 2 }, { code: 'us', count: 1 }]);
+});
+
+test('filters are remembered per device, and a broken value does not throw', () => {
+  const store = memoryStorage();
+  saveFilters({ where: 'fr', level: 'mid', fresh: 'week' }, store);
+  assert.deepEqual(loadFilters(store), { where: 'fr', level: 'mid', fresh: 'week' });
+  store.setItem('sift:deck-filters:v1', '{"where":"fr","level":"wizard","fresh":"fortnight"}');
+  assert.deepEqual(loadFilters(store), { where: 'fr', level: 'any', fresh: 'any' });
+  store.setItem('sift:deck-filters:v1', 'not json');
+  assert.deepEqual(loadFilters(store), NO_FILTERS);
+  assert.equal(activeCount({ where: '', level: 'any', fresh: 'any' }), 0);
+  assert.equal(activeCount({ where: 'us', level: 'mid', fresh: 'any' }), 2);
+});

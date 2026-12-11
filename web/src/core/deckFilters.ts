@@ -1,0 +1,110 @@
+/**
+ * Deck filters: a visitor narrows the hand before it is dealt.
+ *
+ * Three questions, the three a job seeker actually asks of a posting:
+ *   - Where: remote, or a named country.
+ *   - Is it open to me: no stated experience gate, or a floor no higher than X.
+ *   - Is it fresh: listed in the last week.
+ *
+ * Everything here is computed in the browser from the cards already on the
+ * page. Nothing about a visitor, their country included, is sent to the server,
+ * and the choice is kept beside the deck in localStorage.
+ */
+import { salaryBand, type Card } from './taste.ts';
+
+export type Fresh = 'any' | 'week' | 'month';
+export type Level = 'any' | 'junior' | 'mid' | 'senior';
+
+export type Filters = {
+  /** Empty means every country; 'remote' is the remote-only switch. */
+  where: string;
+  level: Level;
+  fresh: Fresh;
+};
+
+export const NO_FILTERS: Filters = { where: '', level: 'any', fresh: 'any' };
+
+const KEY = 'sift:deck-filters:v1';
+
+export function loadFilters(store: Pick<Storage, 'getItem'> = localStorage): Filters {
+  try {
+    const raw = store.getItem(KEY);
+    if (!raw) return NO_FILTERS;
+    const parsed = JSON.parse(raw) as Partial<Filters>;
+    return {
+      where: typeof parsed.where === 'string' ? parsed.where : '',
+      level: parsed.level === 'junior' || parsed.level === 'mid' || parsed.level === 'senior' ? parsed.level : 'any',
+      fresh: parsed.fresh === 'week' || parsed.fresh === 'month' ? parsed.fresh : 'any',
+    };
+  } catch {
+    return NO_FILTERS;
+  }
+}
+
+export function saveFilters(filters: Filters, store: Pick<Storage, 'setItem'> = localStorage): void {
+  try { store.setItem(KEY, JSON.stringify(filters)); } catch { /* private mode: filters last the visit */ }
+}
+
+export function activeCount(filters: Filters): number {
+  return (filters.where ? 1 : 0) + (filters.level === 'any' ? 0 : 1) + (filters.fresh === 'any' ? 0 : 1);
+}
+
+/** The seniority a title states, where it states one. */
+export function levelOf(title: string): Level {
+  const words = title.toLowerCase();
+  if (/\b(lead|principal|staff|senior|sr\.?|head of|director|vp|chief|manager)\b/.test(words)) return 'senior';
+  if (/\b(junior|jr\.?|entry|graduate|intern|trainee|apprentice)\b/.test(words)) return 'junior';
+  return 'mid';
+}
+
+const LEVEL_ORDER: Record<Exclude<Level, 'any'>, number> = { junior: 0, mid: 1, senior: 2 };
+
+/** True when the posting is no more senior than the reader asked for. */
+function fitsLevel(card: Card, level: Level): boolean {
+  if (level === 'any') return true;
+  return LEVEL_ORDER[levelOf(card.title)] <= LEVEL_ORDER[level];
+}
+
+function recentEnough(card: Card, fresh: Fresh): boolean {
+  if (fresh === 'any') return true;
+  const stamp = Date.parse(String(card.posted_at ?? card.first_seen_at ?? ''));
+  if (!Number.isFinite(stamp)) return false;
+  const days = (Date.now() - stamp) / 86_400_000;
+  return days <= (fresh === 'week' ? 7 : 31);
+}
+
+function whereFits(card: Card, where: string): boolean {
+  if (!where) return true;
+  if (where === 'remote') return !!card.remote;
+  return (card.country ?? '').toLowerCase() === where.toLowerCase();
+}
+
+export function matches(card: Card, filters: Filters): boolean {
+  return whereFits(card, filters.where) && fitsLevel(card, filters.level) && recentEnough(card, filters.fresh);
+}
+
+export function applyFilters(cards: Card[], filters: Filters): Card[] {
+  if (!activeCount(filters)) return cards;
+  return cards.filter((card) => matches(card, filters));
+}
+
+/** The countries in this hand, most common first, capped so the picker stays short. */
+export function countriesIn(cards: Card[], limit = 14): { code: string; count: number }[] {
+  const seen = new Map<string, number>();
+  for (const card of cards) {
+    const code = (card.country ?? '').toLowerCase();
+    if (!code || !/^[a-z]{2}$/.test(code)) continue;
+    seen.set(code, (seen.get(code) ?? 0) + 1);
+  }
+  return [...seen.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([code, count]) => ({ code, count }));
+}
+
+/** How many of the whole deck pay enough to say a figure. */
+export function paidShare(cards: Card[]): number {
+  if (!cards.length) return 0;
+  const withPay = cards.filter((card) => salaryBand(card.salary_min, card.salary_max) === 'stated').length;
+  return withPay / cards.length;
+}

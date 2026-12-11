@@ -145,8 +145,51 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
   return { data, error, loading, reload, setData };
 }
 
-/** Debounce a fast-changing value (search boxes). */
-export function useDebounced<T>(value: T, ms = 250): T {
+/** One path, many card sets: a deck page that keeps what it has while the next
+ * page loads, instead of blanking to a skeleton on every deal. */
+export function useApiPaged<T>(pathOf: (page: number) => string, page: number) {
+  const [byPage, setByPage] = useState<Record<number, T>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const seq = useRef(0);
+
+  const load = useCallback(
+    async (target: number) => {
+      if (byPage[target] !== undefined) return;
+      const mine = ++seq.current;
+      setLoading(true);
+      try {
+        const res = await api<T>(pathOf(target));
+        if (mine === seq.current) {
+          setByPage((current) => ({ ...current, [target]: res }));
+          setError(null);
+        }
+      } catch (e: any) {
+        if (mine === seq.current) setError(e.message || 'Something went wrong');
+      } finally {
+        if (mine === seq.current) setLoading(false);
+      }
+    },
+    // pathOf is stable by construction in callers; the target is the real key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byPage]
+  );
+
+  useEffect(() => { load(page); }, [load, page]);
+
+  const retry = useCallback(() => {
+    setError(null);
+    setByPage((current) => {
+      const copy = { ...current };
+      delete copy[page];
+      return copy;
+    });
+  }, [page]);
+
+  return { data: byPage[page] as T | undefined, error, loading, retry };
+}
+
+/** Debounce a fast-changing value (search boxes). */export function useDebounced<T>(value: T, ms = 250): T {
   const [v, setV] = useState(value);
   useEffect(() => {
     const t = setTimeout(() => setV(value), ms);

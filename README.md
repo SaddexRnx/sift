@@ -259,6 +259,7 @@ and Insights turns it into reply rate per source.
 | **Scout** | The best the index has found for your CV lately, re-checked every 30 seconds while "keep searching" is on |
 | **Feed** | Every posting, filterable by market, state, score, source and remote |
 | **Opportunities** | Four registers — internships, training, volunteering, scholarships — with live counts, search and deadline stamps; the first three also read publicly at `/openings` |
+| **The deck** | Public, at `/swipe`: one posting at a time. Swipe right to keep it, left to pass, up to read it. A country, level and freshness bar narrows the hand before it is dealt, and likes collect at `/likes` |
 | **Job** | The posting as prose, the fit panel with gates and CV evidence, the application workspace (CV and letter as PDF, ATS report, email, interview kit, outreach, negotiation) |
 | **Pipeline** | Five columns over the state log: saved, applied, interview, offer, closed |
 | **Sources** | Adapter health, company boards, board search, dataset import, sweep history |
@@ -266,6 +267,30 @@ and Insights turns it into reply rate per source.
 | **Profile** | Targets, skills, languages, gates, CV; saving re-derives the facts and re-ranks the index |
 | **Settings** | Account, model connections, sweep cadence, people and invites |
 | **Analytics** | Admin only: page views, estimated visitors, most-read pages, and the privacy note that says what is never kept |
+
+---
+
+## What the deck keeps, and what it does not
+
+The deck has no account and no server state. Three things live in the visitor's
+own browser, under `sift:deck:v1` and `sift:deck-filters:v1`, and nowhere else:
+
+- **Swipes.** Each one is a vote for the posting's country, level, pay band,
+  remote or on-site, and the words in its title. The learner adds up the votes,
+  smooths the ones it has seen little of, and deals the next hand from the
+  result. "What it learned" shows every belief with its count, and any of them
+  can be forgotten in one click.
+- **Likes.** Kept postings are a list of ids in that same store; `/likes` reads
+  them back from the public API, in batches, and says plainly when a posting has
+  left the index.
+- **The filters.** Where, up to which level, and how fresh. Country is the
+  question most people open a job board with, so it is first.
+
+Filtering happens after the page arrives, in the browser. The request for a deal
+is the same request for everyone: no country, no level, no cookie and no
+identifier travels with it, so the server cannot tell a visitor filtering for
+France from a visitor filtering for Japan. The filters use only the country
+codes the cards already carry - nothing guesses at where the reader is.
 
 ---
 

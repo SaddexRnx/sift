@@ -1,11 +1,13 @@
 import { landingFr } from './landing.fr.ts';
 import { publicFr } from './public.fr.ts';
 import { opportunitiesFr } from './opportunities.fr.ts';
+import { deckFr } from './deck.fr.ts';
 
 export const fr: Record<string, string> = {
   ...landingFr,
   ...publicFr,
  ...opportunitiesFr,
+  ...deckFr,
   "— keep the note current so follow-ups write themselves.": "— gardez la note à jour pour que les relances s’écrivent d’elles-mêmes.",
   ", {n} years": ", {n} ans",
   ", {years} of dated history": ", {years} d’historique daté",
