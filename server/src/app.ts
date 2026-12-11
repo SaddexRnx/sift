@@ -688,9 +688,9 @@ router.get('/api/opportunities', (ctx) => {
  * what the reader keeps and asks again, so a handful of cards is enough, and a
  * sample keeps the first card on screen fast on a cold cache.
  */
-const DECK_SAMPLE = 400;
 // A card shows a gist; the whole description belongs to /jobs/:id.
-/** The opening line a card shows. Long enough for a paragraph, short enough that\n * a hand of cards stays a small payload; the rest of the posting is one click away. */
+/** The opening line a card shows. Long enough for a paragraph, short enough that
+ * a hand of cards stays a small payload; the rest of the posting is one click away. */
 const SENTENCE_CHARS = 620;
 
 /**
@@ -783,6 +783,18 @@ router.get('/api/public/deck', (ctx) => {
   const cacheKey = `deck:${limit}:${page}`;
   return publicCached(cacheKey, () => {
     const db = getDb();
+    /** A deal-sized window of eligible postings, starting somewhere random. */
+    const sampleWindow = (size: number) =>
+      db
+        .prepare(
+          `SELECT id FROM jobs
+            WHERE id >= ?
+              AND liveness <> 'gone' AND country IS NOT NULL AND country <> ''
+              AND length(COALESCE(description, '')) >= 200
+            ORDER BY id
+            LIMIT ?`
+        )
+        .all(Math.floor(Math.random() * 1_000_000) + page * size, size) as Array<{ id: number }>;
     const fresh = db
       .prepare(
         `SELECT id FROM jobs INDEXED BY jobs_new
@@ -792,24 +804,26 @@ router.get('/api/public/deck', (ctx) => {
           LIMIT ?`
       )
       .all(limit) as Array<{ id: number }>;
-    // A sample that follows the same index, so it costs one indexed walk.
-    const sample = db
-      .prepare(
-        `SELECT id FROM jobs INDEXED BY jobs_new
-          WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> ''
-            AND length(COALESCE(description, '')) >= 200
-          ORDER BY abs(random() % ${DECK_SAMPLE}) DESC, id DESC
-          LIMIT ? OFFSET ?`
-      )
-      .all(limit, page * limit) as Array<{ id: number }>;
-    const ids: number[] = [];
+    // A sample without a sort: ids are dense and few are deleted, so a random
+    // start on the primary key walks into rows that are almost certainly there.
+    // Ordering the whole index by a random hash reads every eligible row (three
+    // seconds on 550k postings); a random window costs the same as any seek.
+    // One window can run off the end of the eligible rows, so windows are taken
+    // until the deal is full.
     const seen = new Set<number>();
-    for (const row of [...sample, ...fresh]) {
-      const id = Number(row.id);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      ids.push(id);
+    const ids: number[] = [];
+    const take = (rows: Array<{ id: number }>) => {
+      for (const row of rows) {
+        const id = Number(row.id);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        ids.push(id);
+      }
+    };
+    for (let attempt = 0; attempt < 3 && ids.length < limit; attempt += 1) {
+      take(sampleWindow(limit >> 1));
     }
+    take(fresh);
     const summary = snapshot();
     const total = Number((db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any)?.n || summary.open);
     return {
