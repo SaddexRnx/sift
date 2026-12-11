@@ -152,7 +152,11 @@ export function useApiPaged<T>(pathOf: (page: number) => string, page: number) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
+  // Pages already on their way, so a prefetch is not asked for twice.
+  const inFlight = useRef<Set<number>>(new Set());
 
+  // A prefetched page is kept because byPage changed, so the request that set
+  // it is not re-run: only the page on screen is refetched after a retry.
   const load = useCallback(
     async (target: number) => {
       if (byPage[target] !== undefined) return;
@@ -177,6 +181,23 @@ export function useApiPaged<T>(pathOf: (page: number) => string, page: number) {
 
   useEffect(() => { load(page); }, [load, page]);
 
+  /** Fetch a page before it is on screen, ignoring what a prefetch loads. */
+  const prefetch = useCallback(
+    (target: number) => {
+      if (target < 0 || byPage[target] !== undefined || inFlight.current.has(target)) return;
+      inFlight.current.add(target);
+      void api<T>(pathOf(target)).then(
+        (res) => {
+          inFlight.current.delete(target);
+          setByPage((current) => (current[target] !== undefined ? current : { ...current, [target]: res }));
+        },
+        () => { inFlight.current.delete(target); /* fetched again on arrival */ }
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [byPage]
+  );
+
   const retry = useCallback(() => {
     setError(null);
     setByPage((current) => {
@@ -186,7 +207,7 @@ export function useApiPaged<T>(pathOf: (page: number) => string, page: number) {
     });
   }, [page]);
 
-  return { data: byPage[page] as T | undefined, error, loading, retry };
+  return { data: byPage[page] as T | undefined, error, loading, retry, prefetch };
 }
 
 /** Debounce a fast-changing value (search boxes). */export function useDebounced<T>(value: T, ms = 250): T {

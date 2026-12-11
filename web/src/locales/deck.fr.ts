@@ -146,6 +146,9 @@ export const deckFr: Record<string, string> = {
   'This week': 'Cette semaine',
   'This month': 'Ce mois-ci',
   '{shown} of {of} postings match': '{shown} annonces sur {of} correspondent',
+  '{shown} of {of} in this deal match': '{shown} sur {of} de ce paquet correspondent',
+  '{of} in this deal': '{of} dans ce paquet',
+  'of {index} open postings': 'sur {index} annonces ouvertes',
   '{of} postings in this deal': '{of} annonces dans ce paquet',
   'Clear filters': 'Effacer les filtres',
 };

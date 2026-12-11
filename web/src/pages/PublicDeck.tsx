@@ -197,10 +197,14 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [state, setState] = useState<DeckState>(() => loadDeck());
-  // The deck arrives in pages; a new hand asks for the next sample.
+  // The deck arrives in pages of PAGE cards. Swiping through one page is what
+  // asks for the next, so the deck is never limited to what arrived first: it
+  // keeps dealing, and every new page is drawn fresh from the server.
   const [page, setPage] = useState(0);
   const result = useApiPaged<Deck>((n) => `/api/public/deck?limit=${PAGE}&page=${n}`, page);
   const allCards = useMemo(() => result.data?.cards ?? [], [result.data]);
+  // One page in hand plus the next one already on its way: a swipe never waits.
+  useEffect(() => { if (result.data) result.prefetch(page + 1); }, [result, page]);
   const [filters, setFilters] = useState<Filters>(() => loadFilters());
   useEffect(() => { saveFilters(filters); }, [filters]);
   // The deck is filtered here, in the visitor's own browser: the server never
@@ -271,12 +275,23 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
     });
   }, [allCards, speak]);
 
-  // A fresh page of cards asks for a new hand even while old ones are waiting.
+  // A new page of cards asks for a new hand even while old ones are waiting.
   const nextHand = useCallback(() => {
     setHand([]);
     setPage((n) => n + 1);
     setAsked(true);
   }, []);
+
+  // One page is a week's worth of swiping, but not an afternoon's: when the
+  // cards in hand run low, reach for the next page without being asked, and
+  // when this page is spent, deal from the next one.
+  useEffect(() => {
+    if (!result.data) return;
+    const unswiped = allCards.filter((card) => !state.swipes[card.id]).length;
+    if (unswiped > 15) return;
+    result.prefetch(page + 1);
+    if (unswiped === 0 && !hand.length && !result.loading) setPage((n) => n + 1);
+  }, [allCards, hand.length, state.swipes, page, result]);
 
   // Coming back from a posting lands on the next card, not the one just read.
   useEffect(() => {
@@ -385,6 +400,7 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
           places={places}
           shown={cards.length}
           of={allCards.length}
+          index={totalIndex}
         />
 
         <div className='deck-stage-wrap'>
@@ -539,12 +555,15 @@ function DeckFilters({
   places,
   shown,
   of,
+  index,
 }: {
   filters: Filters;
   onChange: (next: Filters) => void;
   places: { code: string; count: number }[];
   shown: number;
   of: number;
+  /** Every open posting in the index, so the deck is never mistaken for its batch. */
+  index: number;
 }) {
   const active = activeCount(filters);
   return (
@@ -590,9 +609,12 @@ function DeckFilters({
         </select>
       </label>
       <p className='deck-filter-count' aria-live='polite'>
+        {/* A deal is one batch, not the deck: say both numbers so the batch size
+            never reads as the size of the index. */}
         {active
-          ? tr('{shown} of {of} postings match', { shown: nfmt(shown), of: nfmt(of) })
-          : tr('{of} postings in this deal', { of: nfmt(of) })}
+          ? tr('{shown} of {of} in this deal match', { shown: nfmt(shown), of: nfmt(of) })
+          : tr('{of} in this deal', { of: nfmt(of) })}
+        {index > 0 && <span className='deck-filter-index'>{tr('of {index} open postings', { index: nfmt(index) })}</span>}
         {active > 0 && (
           <button type='button' className='deck-filter-clear' onClick={() => onChange(NO_FILTERS)}>
             {tr('Clear filters')}
