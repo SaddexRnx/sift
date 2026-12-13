@@ -71,14 +71,10 @@ const { port } = await router.listen(PORT, process.env.HOST || undefined);
 // and not while the first page is loading — so Today does not keep showing the
 // index as it was before that sweep.
 setTimeout(() => {
-  try {
-    refreshSnapshot();
-  } catch (err) {
-    console.error('snapshot refresh failed:', err);
-  }
-}, 20_000).unref();
+  refreshSnapshot().catch((err) => console.error('snapshot refresh failed:', err));
+}, 5_000).unref();
 const db = getDb();
-const jobs = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n;
+const jobs = snapshot().jobs;
 const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as any).n;
 const companies = (db.prepare('SELECT COUNT(*) AS n FROM companies').get() as any).n;
 

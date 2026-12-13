@@ -299,6 +299,7 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
     });
 
     progress.current = 'ranking';
+    setPhase('rank');
     if (opts.rank !== false) await rankAllUsers();
 
     // Pruning scans the whole index; once a day is plenty, and never in the
@@ -306,6 +307,7 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
     const lastPrune = setting('last_prune_at');
     if (!lastPrune || Date.now() - Date.parse(lastPrune) > 864e5) {
       progress.current = 'pruning';
+      setPhase('prune');
       await yieldLoop();
       try {
         await prune(Number(setting('prune_days') || 45));
@@ -330,6 +332,7 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
     // Scholarships share the sweep's clock but not its tables. A failed feed
   // must never turn a good job sweep into a partial one.
   progress.current = 'opportunities';
+  setPhase('opportunities');
   try {
     await ingestOpportunitiesIfStale(12);
   } catch (e: any) {
@@ -352,6 +355,8 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
   } finally {
     progress.running = false;
     progress.finishedAt = nowIso();
+    // Or every later freeze is blamed on whatever the sweep did last.
+    setPhase('idle');
   }
 }
 
@@ -361,7 +366,11 @@ export async function runScan(opts: ScanOpts = {}): Promise<{ started: boolean; 
  */
 export async function rankAllUsers(): Promise<number> {
   const db = getDb();
-  const users = db.prepare('SELECT id FROM users').all() as Array<{ id: number }>;
+  // Only people who are still signed in somewhere. Scoring the index for an
+  // account nobody uses costs the same as for one somebody does.
+  const users = db
+    .prepare('SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?)')
+    .all(nowIso()) as Array<{ id: number }>;
   let written = 0;
   for (const u of users) {
     written += await rankUser(u.id);
@@ -451,7 +460,9 @@ export async function rankUser(userId: number, opts: { full?: boolean } = {}): P
             job.id,
             'new',
             verdict.score,
-            JSON.stringify(verdict),
+            // The explanation is rebuilt when a posting is opened. Storing it
+            // for every row was most of what a sweep wrote to disk.
+            null,
             verdict.gates.some((g) => g.status === 'fail') ? 1 : 0,
             job.description_hash || null,
             nowIso()
