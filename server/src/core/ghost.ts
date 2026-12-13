@@ -34,9 +34,9 @@ export function ghostOf(job: { posted_at?: string | null; first_seen_at?: string
 }
 
 export function ghostNote(g: Ghost): string {
-  const d = g.ageDays >= 30 ? `${Math.floor(g.ageDays / 30)} month${g.ageDays >= 60 ? 's' : ''}` : `${g.ageDays} days`;
+  const d = g.ageDays >= 30 ? `${Math.floor(g.ageDays / 30)} month${g.ageDays >= 60 ? 's' : ''}` : `${g.ageDays} day${g.ageDays === 1 ? '' : 's'}`;
   if (g.repost)
-    return `Posted elsewhere about ${d} before it reached this board. The body is usually copied verbatim from an older listing, so the seat may be long filled.`;
+    return `First listed about ${d} before this copy appeared. The body is usually copied verbatim from an older listing, so the seat may be long filled.`;
   if (g.level === 'stale')
     return `Open for ${d}. Listings past two months often stay up while the hire is paused or already made. Weigh it, don't skip it.`;
   if (g.level === 'aging') return `Open for ${d}. Getting on in the tooth, so apply soon or move on.`;

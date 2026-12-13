@@ -182,7 +182,6 @@ export const SKILL_ALIASES: Record<string, string[]> = {
   CSS: ['css3', 'css 3'],
   'Tailwind CSS': ['tailwind', 'tailwindcss'],
   'REST APIs': ['rest', 'rest api', 'restful'],
-  'Unit testing': ['unittest', 'unit tests'],
   Jest: ['jest.js'],
   Playwright: ['playwrite'],
   JavaScript: ['js', 'es6', 'ecmascript'],
@@ -213,7 +212,7 @@ export const SKILL_ALIASES: Record<string, string[]> = {
   'Incident response': ['on-call', 'oncall', 'on call'],
   'System design': ['systems design', 'architecture design'],
   'Distributed systems': ['distributed system'],
-  'Unit testing': ['unit tests', 'jest', 'pytest', 'junit', 'vitest', 'mocha'],
+  'Unit testing': ['unit tests', 'unittest', 'jest', 'pytest', 'junit', 'vitest', 'mocha'],
   'Integration testing': ['e2e', 'end-to-end testing', 'cypress', 'playwright', 'selenium'],
   'HSE management': ['health and safety', 'health & safety', 'occupational safety', 'arbeitssicherheit'],
   'Risk assessment': ['risk assessments', 'hira', 'jha', 'job hazard analysis'],
@@ -229,5 +228,4 @@ export const SKILL_ALIASES: Record<string, string[]> = {
   'Project planning': ['ms project', 'primavera', 'p6'],
   Excel: ['ms excel', 'microsoft excel', 'spreadsheets'],
   'Stakeholder management': ['stakeholder engagement'],
-  React: ['reactjs', 'react.js'],
 };
