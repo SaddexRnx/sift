@@ -233,4 +233,42 @@ export const nofluffjobs: Provider = {
   },
 };
 
-export const OPEN_FEED_PROVIDERS: Provider[] = [arbeitsagentur, jobseveryhour, nofluffjobs];
+// ─── DevITjobs UK ───────────────────────────────────────────────────────────
+
+/** IT postings with a stated salary range, as one public JSON list. */
+export function devItJob(j: any) {
+  const tech = (Array.isArray(j.technologies) ? j.technologies : []).map((t: unknown) => clean(String(t), 40)).filter(Boolean);
+  return {
+    provider: 'devitjobs',
+    externalId: String(j._id),
+    title: clean(j.name, 200),
+    company: clean(j.company, 160),
+    location: clean([j.actualCity, 'United Kingdom'].filter(Boolean).join(', '), 160),
+    url: `https://devitjobs.uk/jobs/${encodeURIComponent(j.jobUrl)}`,
+    applyUrl: /^https:\/\//.test(String(j.redirectJobUrl || '')) ? j.redirectJobUrl : null,
+    // The list carries no body; the technologies are what it does say.
+    description: tech.length ? `Technologies: ${tech.join(', ')}` : '',
+    postedAt: j.activeFrom || null,
+    salaryMin: Number(j.annualSalaryFrom) || null,
+    salaryMax: Number(j.annualSalaryTo) || null,
+    currency: Number(j.annualSalaryFrom) ? 'GBP' : null,
+    remote: j.workplace === 'remote',
+  };
+}
+
+export const devitjobs: Provider = {
+  id: 'devitjobs',
+  label: 'DevITjobs UK',
+  group: 'feed',
+  needsToken: false,
+  minGapMs: 500,
+  async fetch({ limit }) {
+    const rows = await fetchJson<any[]>('https://devitjobs.uk/api/jobsLight', { timeout: 45_000 });
+    return (Array.isArray(rows) ? rows : [])
+      .filter((j) => j && j._id && j.name && j.company && j.jobUrl && !j.isPaused)
+      .slice(0, limit)
+      .map(devItJob);
+  },
+};
+
+export const OPEN_FEED_PROVIDERS: Provider[] = [arbeitsagentur, jobseveryhour, nofluffjobs, devitjobs];

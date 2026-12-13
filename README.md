@@ -320,6 +320,13 @@ the whole directory rotates without hammering every ATS on every run. Set
 
 ---
 
+### The wider open lists
+
+`node server/src/cli.ts open-boards` adds every board with something open from
+[veresk06/open-ats-feed](https://github.com/veresk06/open-ats-feed) (MIT), with company names
+from [kalil0321/ats-scrapers](https://github.com/kalil0321/ats-scrapers) (MIT). `--dry` only
+counts. A larger list means a slower rotation: raise `BOARDS_PER_SCAN` with it.
+
 ## What the count does not keep
 
 The Analytics page answers one question - how many people opened the index, and
