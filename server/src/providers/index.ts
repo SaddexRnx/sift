@@ -85,7 +85,7 @@ const VENDOR_HOST =
   /(greenhouse\.io|ashbyhq\.com|lever\.co|workable\.com|smartrecruiters\.com|recruitee\.com|teamtailor\.com|bamboohr\.com|breezy\.hr|personio\.|myworkdayjobs\.com)$/i;
 
 /** "vercel" → "Vercel", "BoschGroup" → "Bosch Group", "hugging-face" → "Hugging Face". */
-function prettyToken(token: string): string {
+export function prettyToken(token: string): string {
   const base = token.split('|')[0];
   return base
     .replace(/[-_]+/g, ' ')

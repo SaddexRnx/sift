@@ -90,6 +90,15 @@ if (cmd === 'discover') {
   process.exit(0);
 }
 
+if (cmd === 'open-boards') {
+  const { syncOpenBoards } = await import('./providers/directory.ts');
+  // `open-boards --dry` only counts.
+  const res = await syncOpenBoards({ dryRun: process.argv.includes('--dry') });
+  console.log(`  ${res.listed} boards listed · ${res.added} new (${res.named} with a company name)`);
+  console.log('  ' + JSON.stringify(res.byAts));
+  process.exit(0);
+}
+
 if (cmd === 'directory') {
   const { syncBoardDirectory, DIRECTORY_CREDIT } = await import('./providers/directory.ts');
   const limit = Math.max(0, Number(process.argv[3]) || 0);

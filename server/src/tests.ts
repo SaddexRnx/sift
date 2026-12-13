@@ -30,6 +30,8 @@ import {
 import { upsertMany } from './core/upsert.ts';
 import { getDb, DB_PATH } from './db.ts';
 import { dedupeCorpus } from './core/repair.ts';
+import { devItJob } from './providers/openfeeds.ts';
+import { openBoards } from './providers/directory.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
 import { stockholmTime } from './providers/aggregators.ts';
 import { greenhouse, greenhousePay } from './providers/ats.ts';
@@ -1295,4 +1297,23 @@ test('the clean-up keeps the employer copy, the earliest date, and the old id', 
   await dedupeCorpus({ dbPath: DB_PATH });
   assert.deepEqual(rowsOf(company).map((r) => [r.id, r.posted_at]), [[direct, '2026-11-20T00:00:00.000Z']]);
   assert.equal((db.prepare('SELECT job_id FROM job_merges WHERE old_id = ?').get(copy) as any).job_id, direct);
+});
+
+// ── more sources ────────────────────────────────────────────────────────────
+
+test('DevITjobs rows keep their stated pay and drop an unsafe apply link', () => {
+  const job = devItJob({ _id: '1', name: 'Engineer', company: 'Acme', actualCity: 'Leeds', jobUrl: 'Acme-Engineer', redirectJobUrl: 'javascript:x', activeFrom: '2026-12-12T00:00:00.000+01:00', annualSalaryFrom: 40000, annualSalaryTo: 55000, technologies: ['Java'], workplace: 'hybrid' });
+  assert.equal(job.location, 'Leeds, United Kingdom');
+  assert.equal(job.salaryMax, 55000);
+  assert.equal(job.applyUrl, null);
+  assert.equal(job.url, 'https://devitjobs.uk/jobs/Acme-Engineer');
+});
+
+test('the open board lists add only boards with roles and a sane token', () => {
+  const csv = 'provider,token,open_postings,board_url,api_url\nashby,acme,4,https://jobs.ashbyhq.com/acme,x\nashby,Acme,4,https://a,x\nashby,empty,0,https://b,x\nashby,../etc,4,https://c,x\nworkday,w,4,https://d,x\nteamtailor,nice-co,2,javascript:x,x\n';
+  const boards = openBoards(csv, new Map([['ashby:acme', 'Acme Robotics']]));
+  assert.deepEqual(boards.map((b) => [b.ats, b.token, b.name, b.careersUrl]), [
+    ['ashby', 'acme', 'Acme Robotics', 'https://jobs.ashbyhq.com/acme'],
+    ['teamtailor', 'nice-co', 'Nice Co', null],
+  ]);
 });

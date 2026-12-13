@@ -306,16 +306,28 @@ export const teamtailor: Provider = {
       timeout: 30_000,
     });
     const channelTitle = clean((xml.match(/<channel[\s\S]*?<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '', 160);
+    // The place is in Teamtailor's own tags, which the shared reader skips.
+    const places = (xml.match(/<item[\s>][\s\S]*?<\/item>/gi) || []).map((block) => {
+      const tag = (name: string) => clean(decodeEntities((block.match(new RegExp(`<${name}>([^<]*)</${name}>`)) || [])[1] || ''), 80);
+      return {
+        location: [tag('tt:city'), tag('tt:country')].filter(Boolean).join(', '),
+        remote: /^(fully|temporary)$/i.test(tag('remoteStatus')),
+        department: tag('tt:department'),
+      };
+    });
     return parseFeed(xml)
       .slice(0, limit)
       .map((item, i) => ({
         provider: 'teamtailor',
         externalId: item.link || `${token}-${i}`,
-        title: clean(decodeEntities(item.title).replace(/^.*?:\s*/, ''), 200) || clean(item.title, 200),
+        title: clean(decodeEntities(item.title), 200),
         company: companyName(company, channelTitle || token),
-        location: clean((item.title.match(/^\s*([^:]+):/) || [])[1] || '', 160),
+        location: places[i]?.location || '',
+        remote: places[i]?.remote || undefined,
+        department: places[i]?.department || undefined,
         url: item.link,
-        description: stripHtml(item.description),
+        // The feed escapes its HTML, so it is decoded before it is stripped.
+        description: stripHtml(decodeEntities(item.description)),
         postedAt: parseDate(item.date),
       }));
   },
