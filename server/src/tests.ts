@@ -1210,6 +1210,7 @@ const AD = [
 
 test('a card line comes from the duties section, never from the company introduction', () => {
   assert.equal(dutyLine(AD), 'Build and run payment services in a small team.');
+  assert.equal(dutyLine('Responsibilities\nAs a marketing manager here, you will:\n• Own the launch calendar for every product.'), 'Own the launch calendar for every product.');
   assert.equal(dutyLine('About us\nAcme is a leading company that partners with teams across the nation.'), null);
   assert.equal(dutyLine('The role is based in Berlin and reports to the head of the whole department.\nMore text follows here.'), null);
   assert.equal(dutyLine('Deine Aufgaben:\n- Du baust und betreibst unsere Plattform mit dem Team.'), 'Du baust und betreibst unsere Plattform mit dem Team.');

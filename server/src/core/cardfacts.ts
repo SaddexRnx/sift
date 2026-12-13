@@ -51,7 +51,7 @@ export function dutyLine(description: string, max = 100): string | null {
     // A heading is short, or is followed by a colon. "The role is based in..." is neither.
     const inline = /^\s*[:–—]\s*(.*)$/.exec(rest)?.[1];
     if (inline === undefined && rest.replace(/[?!.]/g, '').trim().length > 30) continue;
-    const next = [inline || '', ...lines.slice(i + 1, i + 5)].find((line) => line.length >= 25);
+    const next = [inline || '', ...lines.slice(i + 1, i + 5)].find((line) => line.length >= 25 && !line.endsWith(':'));
     if (!next) continue;
     if (next.length <= max) return next;
     const cut = next.slice(0, max - 1);
