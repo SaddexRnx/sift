@@ -268,6 +268,11 @@ CREATE TABLE IF NOT EXISTS job_translations (
     PRIMARY KEY (job_id, provider, external_id)
   );
   CREATE INDEX IF NOT EXISTS job_sources_provider ON job_sources(provider);
+  -- An aggregator's apply link is often the employer's own posting.
+  CREATE INDEX IF NOT EXISTS job_sources_url ON job_sources(url);
+  CREATE INDEX IF NOT EXISTS jobs_apply ON jobs(apply_url) WHERE apply_url <> canonical_url;
+  -- Where a posting folded into another went, so an old link still opens it.
+  CREATE TABLE IF NOT EXISTS job_merges (old_id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS job_sources_lookup ON job_sources(provider, external_id);
 
   CREATE TABLE IF NOT EXISTS user_jobs (

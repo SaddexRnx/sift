@@ -142,6 +142,16 @@ export function canonicalUrl(input: string): string {
   }
 }
 
+/**
+ * Whether two places can be the same opening: one board says the city, another
+ * only "Remote" or nothing at all.
+ */
+export function samePlace(a: string, b: string): boolean {
+  const x = normLocation(a || '');
+  const y = normLocation(b || '');
+  return x === y || !x || !y || x === 'remote' || y === 'remote';
+}
+
 /** The identity of a posting, independent of which board carried it. */
 export function fingerprint(company: string, title: string, location: string): string {
   const key = `${normCompany(company)}|${normTitle(title)}|${normLocation(location || '')}`;

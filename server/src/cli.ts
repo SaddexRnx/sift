@@ -53,8 +53,9 @@ if (cmd === 'opportunities') {
 
 if (cmd === 'dedupe') {
   const { dedupeCorpus } = await import('./core/repair.ts');
-  const res = dedupeCorpus();
-  console.log(`  merged ${res.merged} duplicate postings (scanned ${res.scanned})`);
+  // `dedupe --dry` only counts.
+  const res = await dedupeCorpus({ dryRun: process.argv.includes('--dry') });
+  console.log(`merged ${res.merged} duplicates (${res.byRole} same role on two boards, ${res.byLink} by apply link)`);
   process.exit(0);
 }
 
