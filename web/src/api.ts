@@ -148,24 +148,27 @@ export function useApi<T>(path: string | null, deps: unknown[] = []) {
 /** One path, many card sets: a deck page that keeps what it has while the next
  * page loads, instead of blanking to a skeleton on every deal. */
 export function useApiPaged<T>(pathOf: (page: number) => string, page: number) {
-  const [byPage, setByPage] = useState<Record<number, T>>({});
+  // Kept by address rather than page number: when the caller's query changes,
+  // the pages of the old one must not be shown as pages of the new one.
+  const [byPath, setByPath] = useState<Record<string, T>>({});
+  const path = pathOf(page);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const seq = useRef(0);
   // Pages already on their way, so a prefetch is not asked for twice.
-  const inFlight = useRef<Set<number>>(new Set());
+  const inFlight = useRef<Set<string>>(new Set());
 
   // A prefetched page is kept because byPage changed, so the request that set
   // it is not re-run: only the page on screen is refetched after a retry.
   const load = useCallback(
-    async (target: number) => {
-      if (byPage[target] !== undefined) return;
+    async (target: string) => {
+      if (byPath[target] !== undefined) return;
       const mine = ++seq.current;
       setLoading(true);
       try {
-        const res = await api<T>(pathOf(target));
+        const res = await api<T>(target);
         if (mine === seq.current) {
-          setByPage((current) => ({ ...current, [target]: res }));
+          setByPath((current) => ({ ...current, [target]: res }));
           setError(null);
         }
       } catch (e: any) {
@@ -174,40 +177,40 @@ export function useApiPaged<T>(pathOf: (page: number) => string, page: number) {
         if (mine === seq.current) setLoading(false);
       }
     },
-    // pathOf is stable by construction in callers; the target is the real key.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [byPage]
+    [byPath]
   );
 
-  useEffect(() => { load(page); }, [load, page]);
+  useEffect(() => { load(path); }, [load, path]);
 
   /** Fetch a page before it is on screen, ignoring what a prefetch loads. */
   const prefetch = useCallback(
-    (target: number) => {
-      if (target < 0 || byPage[target] !== undefined || inFlight.current.has(target)) return;
+    (number: number) => {
+      const target = pathOf(number);
+      if (number < 0 || byPath[target] !== undefined || inFlight.current.has(target)) return;
       inFlight.current.add(target);
-      void api<T>(pathOf(target)).then(
+      void api<T>(target).then(
         (res) => {
           inFlight.current.delete(target);
-          setByPage((current) => (current[target] !== undefined ? current : { ...current, [target]: res }));
+          setByPath((current) => (current[target] !== undefined ? current : { ...current, [target]: res }));
         },
         () => { inFlight.current.delete(target); /* fetched again on arrival */ }
       );
     },
+    // pathOf is rebuilt every render; the address it returns is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [byPage]
+    [byPath, path]
   );
 
   const retry = useCallback(() => {
     setError(null);
-    setByPage((current) => {
+    setByPath((current) => {
       const copy = { ...current };
-      delete copy[page];
+      delete copy[path];
       return copy;
     });
-  }, [page]);
+  }, [path]);
 
-  return { data: byPage[page] as T | undefined, error, loading, retry, prefetch };
+  return { data: byPath[path] as T | undefined, error, loading, retry, prefetch };
 }
 
 /** Debounce a fast-changing value (search boxes). */export function useDebounced<T>(value: T, ms = 250): T {

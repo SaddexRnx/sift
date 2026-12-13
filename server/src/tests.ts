@@ -27,7 +27,12 @@ import {
   hamming,
   qualityScore,
 } from './core/normalize.ts';
+import { upsertMany } from './core/upsert.ts';
+import { getDb } from './db.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
+import { stockholmTime } from './providers/aggregators.ts';
+import { greenhouse } from './providers/ats.ts';
+import { prepare } from './core/upsert.ts';
 import { blockedAddress, safeFetch, BlockedAddressError } from './core/guard.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, savePacketVersion, updatePacketStatus } from './core/application.ts';
@@ -914,7 +919,7 @@ function card(id: number, patch: Partial<Card> = {}): Card {
   return {
     id, title: 'Backend Engineer', company: 'Acme', location: 'Berlin, Germany', country: 'DE',
     remote: 0, seniority: 'senior', salary_min: 60000, salary_max: 85000, currency: 'EUR',
-    posted_at: null, first_seen_at: '2026-12-01T00:00:00.000Z', source: 'acme_board',
+    posted_at: null, first_seen_at: new Date().toISOString(), source: 'acme_board',
     liveness: 'open', ...patch,
   };
 }
@@ -1024,9 +1029,9 @@ test('a country filter keeps only that country, and remote is its own answer', (
     card(3, { country: 'US', remote: 1 }),
     card(4, { country: null, remote: 1 }),
   ];
-  assert.deepEqual(applyFilters(cards, { where: 'us', level: 'any', fresh: 'any' }).map((c) => c.id), [2, 3]);
+  assert.deepEqual(applyFilters(cards, { where: 'us', level: 'any', fresh: 'week' }).map((c) => c.id), [2, 3]);
   // Remote is not a country: it must not be treated as ISO "RE".
-  assert.deepEqual(applyFilters(cards, { where: 'remote', level: 'any', fresh: 'any' }).map((c) => c.id), [3, 4]);
+  assert.deepEqual(applyFilters(cards, { where: 'remote', level: 'any', fresh: 'week' }).map((c) => c.id), [3, 4]);
   assert.equal(applyFilters(cards, NO_FILTERS).length, 4);
 });
 
@@ -1041,9 +1046,9 @@ test('level is read from the title, and junior means no more senior than that', 
     card(2, { title: 'Backend Engineer' }),
     card(3, { title: 'Staff Backend Engineer' }),
   ];
-  assert.deepEqual(applyFilters(cards, { where: '', level: 'junior', fresh: 'any' }).map((c) => c.id), [1]);
-  assert.deepEqual(applyFilters(cards, { where: '', level: 'mid', fresh: 'any' }).map((c) => c.id), [1, 2]);
-  assert.equal(applyFilters(cards, { where: '', level: 'senior', fresh: 'any' }).length, 3);
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'junior', fresh: 'week' }).map((c) => c.id), [1]);
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'mid', fresh: 'week' }).map((c) => c.id), [1, 2]);
+  assert.equal(applyFilters(cards, { where: '', level: 'senior', fresh: 'week' }).length, 3);
 });
 
 test('freshness uses the posting date, falls back to first seen, and drops undated cards', () => {
@@ -1052,11 +1057,12 @@ test('freshness uses the posting date, falls back to first seen, and drops undat
   const cards = [
     card(1, { posted_at: ago(2) }),
     card(2, { posted_at: ago(20) }),
-    card(3, { posted_at: null, first_seen_at: ago(3) }),
+    card(3, { posted_at: null, first_seen_at: ago(5) }),
     card(4, { posted_at: null, first_seen_at: null }),
   ];
-  assert.deepEqual(applyFilters(cards, { where: '', level: 'any', fresh: 'week' }).map((c) => c.id), [1, 3]);
-  assert.deepEqual(applyFilters(cards, { where: '', level: 'any', fresh: 'month' }).map((c) => c.id), [1, 2, 3]);
+  assert.deepEqual(applyFilters(cards, NO_FILTERS).map((c) => c.id), [1, 3]);
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'any', fresh: '3days' }).map((c) => c.id), [1]);
+  assert.deepEqual(applyFilters(cards, { where: '', level: 'any', fresh: 'day' }), []);
 });
 
 test('the country picker lists real codes, most common first', () => {
@@ -1072,11 +1078,11 @@ test('filters are remembered per device, and a broken value does not throw', () 
   saveFilters({ where: 'fr', level: 'mid', fresh: 'week' }, store);
   assert.deepEqual(loadFilters(store), { where: 'fr', level: 'mid', fresh: 'week' });
   store.setItem('sift:deck-filters:v1', '{"where":"fr","level":"wizard","fresh":"fortnight"}');
-  assert.deepEqual(loadFilters(store), { where: 'fr', level: 'any', fresh: 'any' });
+  assert.deepEqual(loadFilters(store), { where: 'fr', level: 'any', fresh: 'week' });
   store.setItem('sift:deck-filters:v1', 'not json');
   assert.deepEqual(loadFilters(store), NO_FILTERS);
-  assert.equal(activeCount({ where: '', level: 'any', fresh: 'any' }), 0);
-  assert.equal(activeCount({ where: 'us', level: 'mid', fresh: 'any' }), 2);
+  assert.equal(activeCount({ where: '', level: 'any', fresh: 'week' }), 0);
+  assert.equal(activeCount({ where: 'us', level: 'mid', fresh: 'week' }), 2);
 });
 // ── outbound guard ──────────────────────────────────────────────────────────
 
@@ -1141,4 +1147,51 @@ test('a slow read leaves the serving thread free, and two readers do not queue',
     if (before === undefined) delete process.env.DB_PATH;
     else process.env.DB_PATH = before;
   }
+});
+
+// ── posting dates ───────────────────────────────────────────────────────────
+
+test('Swedish wall-clock dates become UTC, in winter and in summer', () => {
+  assert.equal(stockholmTime('2026-12-13T14:28:25'), '2026-12-13T13:28:25.000Z');
+  assert.equal(stockholmTime('2026-07-01T14:00:00'), '2026-07-01T12:00:00.000Z');
+  assert.equal(stockholmTime('2026-07-01T14:00:00Z'), '2026-07-01T14:00:00.000Z');
+  assert.equal(stockholmTime(null), null);
+});
+
+test('a posting cannot be dated in the future', () => {
+  const at = (postedAt: string) =>
+    prepare({ provider: 'x', externalId: '1', title: 'Engineer', company: 'Acme', location: '', url: 'https://acme.test/1', postedAt }).posted_at!;
+  assert.ok(at('2027-06-01T00:00:00Z') <= new Date().toISOString());
+  assert.equal(at('2026-01-02T00:00:00Z'), '2026-01-02T00:00:00.000Z');
+});
+
+test('Greenhouse dates a posting by when it was published, not last edited', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ jobs: [{ id: 1, title: 'Engineer', first_published: '2026-01-02T00:00:00Z', updated_at: '2026-12-01T00:00:00Z' }] }))) as any;
+  try {
+    const rows = await greenhouse.fetch({ company: { token: 'acme', name: 'Acme' }, limit: 5 } as any);
+    assert.equal(rows[0].postedAt, '2026-01-02T00:00:00.000Z');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test("a date months earlier is stored at once, a few minutes is left for the daily write", () => {
+  const db = getDb();
+  const company = "Redate " + Math.random().toString(36).slice(2);
+  const send = (postedAt: string) =>
+    upsertMany(
+      [{ provider: "greenhouse", externalId: company, title: "Platform Engineer", company, location: "Berlin, Germany",
+         url: "https://acme.test/" + encodeURIComponent(company), description: "Build and run the platform. ".repeat(20), postedAt }],
+      "greenhouse"
+    );
+  const stored = () => (db.prepare("SELECT posted_at FROM jobs WHERE company = ?").get(company) as any).posted_at;
+  send("2026-12-10T00:00:00Z");
+  send("2026-12-09T23:55:00Z");
+  assert.equal(stored(), "2026-12-10T00:00:00.000Z");
+  send("2026-03-01T00:00:00Z");
+  assert.equal(stored(), "2026-03-01T00:00:00.000Z");
+  send("2026-12-12T00:00:00Z");
+  assert.equal(stored(), "2026-03-01T00:00:00.000Z");
 });

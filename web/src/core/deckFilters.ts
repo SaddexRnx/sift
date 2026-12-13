@@ -4,15 +4,17 @@
  * Three questions, the three a job seeker actually asks of a posting:
  *   - Where: remote, or a named country.
  *   - Is it open to me: no stated experience gate, or a floor no higher than X.
- *   - Is it fresh: listed in the last week.
+ *   - Is it fresh: listed in the last day, three days or week. A week is the most.
  *
- * Everything here is computed in the browser from the cards already on the
- * page. Nothing about a visitor, their country included, is sent to the server,
- * and the choice is kept beside the deck in localStorage.
+ * Where and level are computed in the browser from the cards already on the
+ * page: nothing about a visitor, their country included, is sent to the server.
+ * The age is the exception, because the server has to deal from that window.
+ * The choice is kept beside the deck in localStorage.
  */
 import { salaryBand, type Card } from './taste.ts';
 
-export type Fresh = 'any' | 'week' | 'month';
+export type Fresh = 'day' | '3days' | 'week';
+export const FRESH_DAYS: Record<Fresh, number> = { day: 1, '3days': 3, week: 7 };
 export type Level = 'any' | 'junior' | 'mid' | 'senior';
 
 export type Filters = {
@@ -22,7 +24,7 @@ export type Filters = {
   fresh: Fresh;
 };
 
-export const NO_FILTERS: Filters = { where: '', level: 'any', fresh: 'any' };
+export const NO_FILTERS: Filters = { where: '', level: 'any', fresh: 'week' };
 
 const KEY = 'sift:deck-filters:v1';
 
@@ -34,7 +36,8 @@ export function loadFilters(store: Pick<Storage, 'getItem'> = localStorage): Fil
     return {
       where: typeof parsed.where === 'string' ? parsed.where : '',
       level: parsed.level === 'junior' || parsed.level === 'mid' || parsed.level === 'senior' ? parsed.level : 'any',
-      fresh: parsed.fresh === 'week' || parsed.fresh === 'month' ? parsed.fresh : 'any',
+      // 'any' and 'month' were saved by the deck before the week limit.
+      fresh: parsed.fresh === 'day' || parsed.fresh === '3days' ? parsed.fresh : 'week',
     };
   } catch {
     return NO_FILTERS;
@@ -46,7 +49,7 @@ export function saveFilters(filters: Filters, store: Pick<Storage, 'setItem'> = 
 }
 
 export function activeCount(filters: Filters): number {
-  return (filters.where ? 1 : 0) + (filters.level === 'any' ? 0 : 1) + (filters.fresh === 'any' ? 0 : 1);
+  return (filters.where ? 1 : 0) + (filters.level === 'any' ? 0 : 1) + (filters.fresh === 'week' ? 0 : 1);
 }
 
 /** The seniority a title states, where it states one. */
@@ -66,11 +69,10 @@ function fitsLevel(card: Card, level: Level): boolean {
 }
 
 function recentEnough(card: Card, fresh: Fresh): boolean {
-  if (fresh === 'any') return true;
   const stamp = Date.parse(String(card.posted_at ?? card.first_seen_at ?? ''));
   if (!Number.isFinite(stamp)) return false;
   const days = (Date.now() - stamp) / 86_400_000;
-  return days <= (fresh === 'week' ? 7 : 31);
+  return days <= FRESH_DAYS[fresh];
 }
 
 function whereFits(card: Card, where: string): boolean {
@@ -84,7 +86,6 @@ export function matches(card: Card, filters: Filters): boolean {
 }
 
 export function applyFilters(cards: Card[], filters: Filters): Card[] {
-  if (!activeCount(filters)) return cards;
   return cards.filter((card) => matches(card, filters));
 }
 

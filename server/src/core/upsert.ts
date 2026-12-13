@@ -146,7 +146,10 @@ export function prepare(
 
   const remote =
     input.remote === true ? true : input.remote === false ? false : detectRemote(location, description);
-  const postedAt = parseDate(input.postedAt);
+  // A source's date in the future would sit at the top of every list until then.
+  const parsed = parseDate(input.postedAt);
+  const now = new Date().toISOString();
+  const postedAt = parsed && parsed > now ? now : parsed;
 
   const descHash = descriptionHash(description);
   const reuseSim =
@@ -237,11 +240,11 @@ export function upsertMany(
   // Only what a merge decision reads. This runs once per posting on every
   // sweep; `SELECT *` meant reading a full description (and rewriting the row
   // below) for postings that had not changed a character.
-  const byIdentity = db.prepare('SELECT id, quality, last_seen_at FROM jobs WHERE identity = ?');
+  const byIdentity = db.prepare('SELECT id, quality, last_seen_at, posted_at FROM jobs WHERE identity = ?');
   // The alias row plus just enough of the job row to decide the merge and to
   // reuse the stored simhash. No description is read: that is 10 KB a posting.
   const byAlias = db.prepare(
-    `SELECT js.job_id AS id, j.quality, j.last_seen_at, j.description_hash, j.simhash
+    `SELECT js.job_id AS id, j.quality, j.last_seen_at, j.posted_at, j.description_hash, j.simhash
        FROM job_sources js LEFT JOIN jobs j ON j.id = js.job_id
       WHERE js.provider = ? AND js.external_id = ?`
   );
@@ -250,7 +253,7 @@ export function upsertMany(
   // descriptions (tens of MB for a big employer) for every posting written,
   // which is what made a 400-posting feed upsert take two seconds.
   const nearCandidates = db.prepare(
-    `SELECT id, title, company_norm, location, simhash, source, quality, canonical_url, last_seen_at
+    `SELECT id, title, company_norm, location, simhash, source, quality, canonical_url, last_seen_at, posted_at
        FROM jobs WHERE company_norm = ? AND last_seen_at > ? AND simhash IS NOT NULL
       ORDER BY last_seen_at DESC LIMIT 300`
   );
@@ -289,7 +292,7 @@ export function upsertMany(
     targetId: number,
     r: ReturnType<typeof prepare>,
     input: JobInputShape,
-    existing: { quality?: number; last_seen_at?: string } | null
+    existing: { quality?: number; last_seen_at?: string; posted_at?: string | null } | null
   ) => {
     const existingQuality = Number(existing?.quality || 0);
     const better = r.description.length > 400 && r.quality > existingQuality ? 1 : 0;
@@ -300,7 +303,12 @@ export function upsertMany(
     const seenRecently =
       !!existing?.last_seen_at && Date.now() - Date.parse(existing.last_seen_at) < SEEN_WRITE_WINDOW_MS;
     const tMerge = performance.now();
-    if (better === 0 && seenRecently) {
+    // The earliest date wins, and a real correction should not wait out the day.
+    // Minutes are not worth rewriting a whole row for: the daily write takes those.
+    const redated =
+      !!r.posted_at &&
+      (!existing?.posted_at || Date.parse(existing.posted_at) - Date.parse(r.posted_at) > 3600_000);
+    if (better === 0 && seenRecently && !redated) {
       addSource.run(targetId, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
       ids.push(targetId);
       merged++;

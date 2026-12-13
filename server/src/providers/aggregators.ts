@@ -25,6 +25,27 @@ const daysAgo = (iso: unknown): string | null => {
 };
 
 /**
+ * JobTech writes Swedish wall-clock time with no zone. Read as the server's own
+ * time it came out an hour or two late, so the zone is applied by name.
+ */
+export function stockholmTime(value: unknown): string | null {
+  const text = String(value || '').trim();
+  const m = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?(?:\.\d+)?$/.exec(text);
+  if (!m) return daysAgo(text);
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+  const format = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/Stockholm', hourCycle: 'h23',
+    year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+  });
+  const offset = (at: number) => {
+    const p = Object.fromEntries(format.formatToParts(at).map((part) => [part.type, Number(part.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - at;
+  };
+  // Twice, so an hour next to a clock change lands on the right side of it.
+  return new Date(wall - offset(wall - offset(wall))).toISOString();
+}
+
+/**
  * JobTech Dev — Sweden's public employment service, open data, no key.
  *
  * Swedish-language postings mostly, which is the point: it covers the market
@@ -59,7 +80,7 @@ export const jobtech: Provider = {
           location: clean(`${place || 'Sweden'}, Sweden`, 160),
           url: h.webpage_url || h.application_details?.url || null,
           description: strip(h.description?.text),
-          postedAt: daysAgo(h.publication_date),
+          postedAt: stockholmTime(h.publication_date),
           employmentType: h.employment_type?.label || null,
           remote: /distans|remote/i.test(String(h.workplace_model?.label || '')),
         });
