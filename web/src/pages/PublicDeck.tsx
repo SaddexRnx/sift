@@ -39,6 +39,7 @@ import {
   countriesIn,
   levelOf,
   loadFilters,
+  FRESH_DAYS,
   matches,
   saveFilters,
 } from '../core/deckFilters.ts';
@@ -47,6 +48,11 @@ type Deck = { cards: Card[]; total: number; open: number; generatedAt: string };
 
 /** A page of cards per deal; the client deals a few at a time from each page. */
 const PAGE = 60;
+const EMPTY_TITLE: Record<Filters['fresh'], string> = {
+  day: 'Nothing new in 24 hours for these filters.',
+  '3days': 'Nothing new in 3 days for these filters.',
+  week: 'Nothing new in 7 days for these filters.',
+};
 const HAND = 6;
 const MAX_LEARNED = 7;
 
@@ -201,14 +207,15 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
   // asks for the next, so the deck is never limited to what arrived first: it
   // keeps dealing, and every new page is drawn fresh from the server.
   const [page, setPage] = useState(0);
-  const result = useApiPaged<Deck>((n) => `/api/public/deck?limit=${PAGE}&page=${n}`, page);
+  const [filters, setFilters] = useState<Filters>(() => loadFilters());
+  useEffect(() => { saveFilters(filters); }, [filters]);
+  const days = FRESH_DAYS[filters.fresh];
+  const result = useApiPaged<Deck>((n) => `/api/public/deck?limit=${PAGE}&page=${n}&days=${days}`, page);
   const allCards = useMemo(() => result.data?.cards ?? [], [result.data]);
   // One page in hand plus the next one already on its way: a swipe never waits.
   useEffect(() => { if (result.data) result.prefetch(page + 1); }, [result, page]);
-  const [filters, setFilters] = useState<Filters>(() => loadFilters());
-  useEffect(() => { saveFilters(filters); }, [filters]);
-  // The deck is filtered here, in the visitor's own browser: the server never
-  // learns which country they asked for.
+  // Country and level are filtered here, in the visitor's own browser: the
+  // server never learns which country they asked for.
   const cards = useMemo(() => applyFilters(allCards, filters), [allCards, filters]);
   const places = useMemo(() => countriesIn(allCards), [allCards]);
 
@@ -230,7 +237,14 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
   const filterKey = `${filters.where}|${filters.level}|${filters.fresh}`;
   const lastFilter = useRef(filterKey);
   useEffect(() => {
-    if (!cards.length) return;
+    if (!cards.length) {
+      // Nothing fits the new choice: the old cards must not stay on top.
+      if (lastFilter.current !== filterKey) {
+        lastFilter.current = filterKey;
+        setHand([]);
+      }
+      return;
+    }
     setHand((current) => {
       if (lastFilter.current !== filterKey) {
         lastFilter.current = filterKey;
@@ -282,6 +296,11 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
     setAsked(true);
   }, []);
 
+  // Deals fetched in a row that had nothing left to show. A narrow window can be
+  // swiped dry, and asking for the next page would then never stop.
+  const dry = useRef(0);
+  useEffect(() => { if (hand.length) dry.current = 0; }, [hand.length]);
+
   // One page is a week's worth of swiping, but not an afternoon's: when the
   // cards in hand run low, reach for the next page without being asked, and
   // when this page is spent, deal from the next one.
@@ -290,7 +309,10 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
     const unswiped = allCards.filter((card) => !state.swipes[card.id]).length;
     if (unswiped > 15) return;
     result.prefetch(page + 1);
-    if (unswiped === 0 && !hand.length && !result.loading) setPage((n) => n + 1);
+    if (unswiped === 0 && allCards.length && !hand.length && !result.loading && dry.current < 3) {
+      dry.current += 1;
+      setPage((n) => n + 1);
+    }
   }, [allCards, hand.length, state.swipes, page, result]);
 
   // Coming back from a posting lands on the next card, not the one just read.
@@ -304,6 +326,8 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Nothing in this deal fits what was asked, as opposed to all of it swiped.
+  const nothing = !!result.data && !cards.length;
   // A later page can arrive empty or still loading; the count from any page will do.
   const totalIndex = result.data?.total ?? 0;
   const top = hand[0];
@@ -396,7 +420,11 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
 
         <DeckFilters
           filters={filters}
-          onChange={setFilters}
+          onChange={(next) => {
+            // Another age window is another deal, so it starts at the first page.
+            if (next.fresh !== filters.fresh) setPage(0);
+            setFilters(next);
+          }}
           places={places}
           shown={cards.length}
           of={allCards.length}
@@ -417,9 +445,12 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
             ) : !top ? (
               <div className='deck-empty'>
                 <Icon name='sparkles' size={26} />
-                <h2>{viewing ? tr('That card has been swiped.') : done ? tr('That is every card in this hand.') : tr('The deck is empty for now.')}</h2>
-                <p>{tr('New postings arrive with every sweep. Deal another hand, or read what you kept.')}</p>
+                <h2>{viewing ? tr('That card has been swiped.') : nothing ? tr(EMPTY_TITLE[filters.fresh]) : done ? tr('That is every card in this hand.') : tr('The deck is empty for now.')}</h2>
+                <p>{nothing ? tr('Widen the filters, or deal another hand.') : tr('New postings arrive with every sweep. Deal another hand, or read what you kept.')}</p>
                 <div className='deck-empty-actions'>
+                  {nothing && activeCount(filters) > 0 && (
+                    <button type='button' className='land-btn land-btn-primary' onClick={() => { setPage(0); setFilters(NO_FILTERS); }}>{tr('Widen the filters')}</button>
+                  )}
                   <button type='button' className='land-btn land-btn-primary' onClick={nextHand} disabled={result.loading}>{result.loading ? tr('Dealing…') : tr('Deal a new hand')}</button>
                   <Link className='land-btn land-btn-quiet' to='/likes'>{tr('Your likes')}</Link>
                 </div>
@@ -603,9 +634,9 @@ function DeckFilters({
           value={filters.fresh}
           onChange={(event) => onChange({ ...filters, fresh: event.target.value as Filters['fresh'] })}
         >
-          <option value='any'>{tr('Any time')}</option>
-          <option value='week'>{tr('This week')}</option>
-          <option value='month'>{tr('This month')}</option>
+          <option value='day'>{tr('Last 24 hours')}</option>
+          <option value='3days'>{tr('Last 3 days')}</option>
+          <option value='week'>{tr('Last 7 days')}</option>
         </select>
       </label>
       <p className='deck-filter-count' aria-live='polite'>
@@ -614,7 +645,7 @@ function DeckFilters({
         {active
           ? tr('{shown} of {of} in this deal match', { shown: nfmt(shown), of: nfmt(of) })
           : tr('{of} in this deal', { of: nfmt(of) })}
-        {index > 0 && <span className='deck-filter-index'>{tr('of {index} open postings', { index: nfmt(index) })}</span>}
+        {index > 0 && <span className='deck-filter-index'>{tr('of {index} listed in this period', { index: nfmt(index) })}</span>}
         {active > 0 && (
           <button type='button' className='deck-filter-clear' onClick={() => onChange(NO_FILTERS)}>
             {tr('Clear filters')}

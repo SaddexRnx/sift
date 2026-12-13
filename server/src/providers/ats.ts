@@ -44,7 +44,8 @@ export const greenhouse: Provider = {
       url: j.absolute_url || `https://boards.greenhouse.io/${token}/jobs/${j.id}`,
       applyUrl: j.absolute_url,
       description: decodeEntities(String(j.content || '')),
-      postedAt: parseDate(j.updated_at || j.created_at),
+      // updated_at moves on every edit, so a year-old posting looked new.
+      postedAt: parseDate(j.first_published || j.updated_at || j.created_at),
       department: clean(j.departments?.[0]?.name || '', 120),
       remote: /remote/i.test(String(j.location?.name || '')),
       raw: undefined,

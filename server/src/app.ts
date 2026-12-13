@@ -453,6 +453,7 @@ onSnapshot(() => {
     publicJobs(new URLSearchParams()),
     publicJobs(new URLSearchParams('remote=1')),
     publicOpenings(new URLSearchParams()),
+    deckPool(7),
   ]).catch((err) => console.error('cache warm-up failed:', err));
 });
 
@@ -790,6 +791,28 @@ function publicOpenings(query: URLSearchParams) {
   }, PUBLIC_LIST_TTL);
 }
 
+const DECK_DAYS = [1, 3, 7];
+
+/** `size` different items in random order, or all of them when there are fewer. */
+function draw<T>(items: T[], size: number): T[] {
+  const picked = new Set<number>();
+  while (picked.size < Math.min(size, items.length)) picked.add(Math.floor(Math.random() * items.length));
+  return [...picked].map((i) => items[i]);
+}
+
+/** Every id listed within the window, read once from the date index and kept. */
+function deckPool(days: number): Promise<number[]> {
+  return publicCached(`deckpool:${days}`, async () => {
+    const since = new Date(Date.now() - days * 864e5).toISOString();
+    // One string back from the reader thread is far cheaper than 60,000 rows.
+    const row = await readGet<{ ids: string | null }>(
+      'SELECT group_concat(id) AS ids FROM jobs INDEXED BY jobs_new WHERE COALESCE(posted_at, first_seen_at) >= ?',
+      since
+    );
+    return row?.ids ? row.ids.split(',').map(Number) : [];
+  }, PUBLIC_LIST_TTL);
+}
+
 /**
  * One deal for the swipe deck: the freshest postings, plus a random sample, so
  * a regular visitor meets new cards instead of the same first twenty every day.
@@ -801,33 +824,33 @@ router.get('/api/public/deck', (ctx) => {
   // page is a sample, not a filter: it keeps asking for more until a wrist gives out.
   const limit = Math.min(120, Math.max(1, Math.floor(Number(ctx.query.get('limit') || 60)) || 60));
   const page = Math.min(999, Math.max(0, Math.floor(Number(ctx.query.get('page') || 0)) || 0));
-  const cacheKey = `deck:${limit}:${page}`;
-  return publicCached(cacheKey, async () => {
-    /** A deal-sized window of eligible postings, starting somewhere random. */
-    const sampleWindow = (size: number) =>
-      readAll<{ id: number }>(
-          `SELECT id FROM jobs
-            WHERE id >= ?
-              AND liveness <> 'gone' AND country IS NOT NULL AND country <> ''
-              AND length(COALESCE(description, '')) >= 200
-            ORDER BY id
-            LIMIT ?`,
-          Math.floor(Math.random() * 1_000_000) + page * size, size
-        );
+  // Seven days at most, whatever is asked: a card is something to apply to now.
+  const asked = Number(ctx.query.get('days'));
+  const days = DECK_DAYS.includes(asked) ? asked : 7;
+  return publicCached(`deck:${days}:${limit}:${page}`, async () => {
+    const since = new Date(Date.now() - days * 864e5).toISOString();
+    const pool = await deckPool(days);
     const fresh = await readAll<{ id: number }>(
         `SELECT id FROM jobs INDEXED BY jobs_new
           WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> ''
             AND length(COALESCE(description, '')) >= 200
+            AND COALESCE(posted_at, first_seen_at) >= ?
           ORDER BY COALESCE(posted_at, first_seen_at) DESC, id DESC
           LIMIT ?`,
-      limit
+      since, limit
     );
-    // A sample without a sort: ids are dense and few are deleted, so a random
-    // start on the primary key walks into rows that are almost certainly there.
-    // Ordering the whole index by a random hash reads every eligible row (three
-    // seconds on 550k postings); a random window costs the same as any seek.
-    // One window can run off the end of the eligible rows, so windows are taken
-    // until the deal is full.
+    // Draw from the ids listed in the window, then drop the ones that cannot
+    // make a card. Twice as many are drawn as are needed, to cover those.
+    const drawn = draw(pool, limit * 2);
+    const eligible = drawn.length
+      ? await readAll<{ id: number }>(
+          `SELECT id FROM jobs
+            WHERE id IN (${drawn.map(() => '?').join(',')})
+              AND liveness <> 'gone' AND country IS NOT NULL AND country <> ''
+              AND length(COALESCE(description, '')) >= 200`,
+          ...drawn
+        )
+      : [];
     const seen = new Set<number>();
     const ids: number[] = [];
     const take = (rows: Array<{ id: number }>) => {
@@ -838,15 +861,14 @@ router.get('/api/public/deck', (ctx) => {
         ids.push(id);
       }
     };
-    for (let attempt = 0; attempt < 3 && ids.length < limit; attempt += 1) {
-      take(await sampleWindow(limit >> 1));
-    }
+    // Shuffled, because the query hands them back in id order.
+    take(draw(eligible, limit));
     take(fresh);
-    const summary = snapshot();
     return {
       cards: await publicDeckCards(ids),
-      total: summary.open,
-      open: summary.open,
+      // How many were listed in the window, so a deal is never taken for all of them.
+      total: pool.length,
+      open: snapshot().open,
       generatedAt: nowIso(),
     };
   });
