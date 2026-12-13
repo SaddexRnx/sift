@@ -26,6 +26,7 @@ import { enrichIfThin } from './providers/detail.ts';
 import { upsertMany } from './core/upsert.ts';
 import { snapshot, onSnapshot } from './core/snapshot.ts';
 import { readAll, readGet } from './core/reads.ts';
+import { dutyLine, pickDeal, roleKey, skillsIn, yearsIn, type DealRow } from './core/cardfacts.ts';
 import { llmConfig, llmEnabled, deepScore, draftLetter, draftCvSummary, draftApplicationEmailAi, providerLabel, publicProviders, saveProviders, testModel } from './core/llm.ts';
 import { draftLocalLetter } from './core/tailor.ts';
 import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, isoDate, savePacketVersion, updatePacketStatus } from './core/application.ts';
@@ -726,13 +727,41 @@ const SENTENCE_CHARS = 620;
 async function publicDeckCards(ids: number[]): Promise<any[]> {
   if (!ids.length) return [];
   const rows = await readAll(
-      `SELECT id, title, company, location, country, remote, seniority, salary_min, salary_max,
+      `SELECT id, title, company, company_norm, location, country, remote, seniority, salary_min, salary_max,
               currency, posted_at, first_seen_at, source, employment_type, department, liveness,
-              substr(replace(replace(description, char(10), ' '), char(13), ' '), 1, ${SENTENCE_CHARS}) AS gist
+              substr(description, 1, 8000) AS body
          FROM jobs WHERE id IN (${ids.map(() => '?').join(',')})`,
       ...ids
     );
-  const byId = new Map(rows.map((row) => [Number(row.id), row]));
+  // The other cities the same company is hiring this title in.
+  const companies = [...new Set(rows.map((row) => row.company_norm))];
+  const titles = [...new Set(rows.map((row) => row.title))];
+  const elsewhere = await readAll<{ company_norm: string; title: string; places: number }>(
+    `SELECT company_norm, title, COUNT(DISTINCT location) AS places FROM jobs
+      WHERE company_norm IN (${companies.map(() => '?').join(',')})
+        AND title IN (${titles.map(() => '?').join(',')}) AND liveness <> 'gone' AND location <> ''
+      GROUP BY company_norm, title`,
+    ...companies, ...titles
+  );
+  const places = new Map(elsewhere.map((row) => [roleKey(row.company_norm, row.title), Number(row.places)]));
+  const byId = new Map(
+    rows.map(({ body, company_norm, ...row }) => {
+      const text = String(body || '');
+      const duty = dutyLine(text);
+      return [
+        Number(row.id),
+        {
+          ...row,
+          // The likes page shows this line too, so it travels under the old name.
+          gist: duty || '',
+          duty,
+          skills: skillsIn(`${row.title}\n${text}`),
+          years: yearsIn(text),
+          more_cities: Math.max(0, (places.get(roleKey(company_norm, row.title)) || 1) - 1),
+        },
+      ];
+    })
+  );
   return ids.map((id) => byId.get(id)).filter(Boolean);
 }
 function publicOpeningWhere(kind: string, q: string) {
@@ -830,40 +859,37 @@ router.get('/api/public/deck', (ctx) => {
   return publicCached(`deck:${days}:${limit}:${page}`, async () => {
     const since = new Date(Date.now() - days * 864e5).toISOString();
     const pool = await deckPool(days);
-    const fresh = await readAll<{ id: number }>(
-        `SELECT id FROM jobs INDEXED BY jobs_new
+    const fresh = await readAll<DealRow>(
+        `SELECT id, company_norm, title, source FROM jobs INDEXED BY jobs_new
           WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> ''
             AND length(COALESCE(description, '')) >= 200
             AND COALESCE(posted_at, first_seen_at) >= ?
           ORDER BY COALESCE(posted_at, first_seen_at) DESC, id DESC
           LIMIT ?`,
-      since, limit
+      since, limit * 2
     );
     // Draw from the ids listed in the window, then drop the ones that cannot
     // make a card. Twice as many are drawn as are needed, to cover those.
     const drawn = draw(pool, limit * 2);
     const eligible = drawn.length
-      ? await readAll<{ id: number }>(
-          `SELECT id FROM jobs
+      ? await readAll<DealRow>(
+          `SELECT id, company_norm, title, source FROM jobs
             WHERE id IN (${drawn.map(() => '?').join(',')})
               AND liveness <> 'gone' AND country IS NOT NULL AND country <> ''
               AND length(COALESCE(description, '')) >= 200`,
           ...drawn
         )
       : [];
-    const seen = new Set<number>();
-    const ids: number[] = [];
-    const take = (rows: Array<{ id: number }>) => {
-      for (const row of rows) {
-        const id = Number(row.id);
-        if (seen.has(id)) continue;
-        seen.add(id);
-        ids.push(id);
-      }
-    };
-    // Shuffled, because the query hands them back in id order.
-    take(draw(eligible, limit));
-    take(fresh);
+    // Half a random draw from the window and half the newest, a role once and
+    // no source taking more than a quarter of the deal.
+    const byId = new Map([...fresh, ...eligible].map((row) => [Number(row.id), row]));
+    const random = draw(eligible, eligible.length);
+    const mixed: DealRow[] = [];
+    for (let i = 0; i < Math.max(random.length, fresh.length); i++) {
+      if (random[i]) mixed.push(byId.get(Number(random[i].id))!);
+      if (fresh[i]) mixed.push(fresh[i]);
+    }
+    const ids = pickDeal(mixed, limit * 2, Math.ceil(limit / 2));
     return {
       cards: await publicDeckCards(ids),
       // How many were listed in the window, so a deal is never taken for all of them.

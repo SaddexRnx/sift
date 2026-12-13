@@ -71,26 +71,6 @@ function pay(min?: number | null, max?: number | null, currency?: string | null)
   return `${body}${unit ? `k ${unit}` : 'k'}`;
 }
 
-/** The first real sentence of the posting, stripped of board boilerplate. */
-function openingLine(gist: string, title: string, company: string): string {
-  const noise = new Set(
-    [title, company, 'Apply now', 'apply now', 'Job description', 'About us', 'About the role', 'Who we are',
-      'Ready to apply', 'Requirements', 'What you will do', 'Responsibilities', 'We are looking for']
-  );
-  const text = String(gist || '')
-    .replace(/<<[^>]*>>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const sentences = text.split(/(?<=[.!?])\s+/);
-  for (const sentence of sentences) {
-    const clean = sentence.trim();
-    if (clean.length < 40) continue;
-    if (noise.has(clean.replace(/[.:]$/, ''))) continue;
-    return clean.length > 230 ? `${clean.slice(0, 227).trimEnd()}…` : clean;
-  }
-  return text.length > 230 ? `${text.slice(0, 227).trimEnd()}…` : text;
-}
-
 function levelName(value?: string | null) {
   const level = String(value || '').toLowerCase();
   if (!level) return '';
@@ -119,76 +99,66 @@ function StackCard({
   const level = levelName(card.seniority);
   const days = ageDays(card);
   const fit = affinity(state, card);
-  const why = reasons(state, card, state.keptCount + state.passedCount, 3);
-  const score = Number(card.score);
-  const hasScore = Number.isFinite(score);
-  const weight = Number(card.weight);
-  const total = Number(card.weight_total);
-  const line = openingLine(String((card as any).gist || ''), card.title, card.company);
-  const facets = facetsOf(card).filter((facet) => facet.key.startsWith('word:')).slice(0, 3);
+  const why = reasons(state, card, state.keptCount + state.passedCount, 2);
+  const mode = card.remote ? tr('Remote') : tr('On-site');
+  const experience = [level, card.years ? tr('{n}+ years', { n: nfmt(card.years) }) : ''].filter(Boolean).join(', ');
+  const tags = [
+    ...(card.employment_type === 'internship' ? [tr('Internship')] : card.employment_type === 'volunteer' ? [tr('Volunteer')] : []),
+    ...(card.skills ?? []),
+  ].slice(0, 3);
+  const age = days < 0 ? tr('undated') : days <= 0 ? tr('today') : days === 1 ? tr('1 day ago') : tr('{n} days ago', { n: nfmt(days) });
 
   return (
     <article className='deck-card-face'>
-      <span className='deck-watermark' aria-hidden='true'>{(card.company || '?').trim().charAt(0).toUpperCase()}</span>
       <header className='deck-card-top'>
-        <span className='deck-kicker'>{tr('The posting')}</span>
-        {fit !== 0 && (
-          <span className={`deck-fit ${fit > 0 ? 'is-like' : 'is-pass'}`} title={tr('How much this posting agrees with what you have kept')}>
-            <Icon name={fit > 0 ? 'check' : 'x'} size={12} />
-            {fit > 0 ? tr('{n}% your kind', { n: Math.abs(fit) }) : tr('{n}% unlike what you keep', { n: Math.abs(fit) })}
-          </span>
-        )}
+        <p className='deck-company'>
+          <Icon name='building' size={13} />
+          <span>{card.company}</span>
+        </p>
+        <span className='deck-age'>{age}</span>
       </header>
 
-      <div className='deck-card-head'>
-        {hasScore ? (
-          <div className='deck-score' title={tr('Fit score {n} out of 100', { n: Math.round(score) })}>
-            <span className='deck-score-num'>{Math.round(score)}</span>
-            <span className='deck-score-cap'>{total > 0 && weight >= 0 ? tr('dev match') : tr('score')}</span>
-          </div>
-        ) : (
-          <div className='deck-score is-empty' title={tr('Not scored')}><span className='deck-score-num'>–</span><span className='deck-score-cap'>{tr('no score')}</span></div>
-        )}
-        <div className='deck-card-title'>
-          <p className='deck-company'>
-            <Icon name='building' size={13} />
-            <span>{card.company}</span>
-            {card.source && <><span className='deck-dot'>·</span><span className='deck-source'>{sourceLabel(card.source)}</span></>}
-          </p>
-          <h3>{card.title}</h3>
-        </div>
+      {/* Pay is what a reader weighs first. Without it the title takes the top. */}
+      <div className={`deck-lead ${money ? '' : 'is-unpaid'}`}>
+        {money && <p className='deck-pay'>{money}<small>{tr('per year')}</small></p>}
+        <h3>{card.title}</h3>
+        {!money && <p className='deck-nopay'>{tr('Pay not listed')}</p>}
       </div>
 
       <ul className='deck-facts'>
-        <li><Icon name={card.remote ? 'globe' : 'building'} size={14} /><span>{card.remote ? tr('Remote') : tr('On-site')}</span></li>
-        <li><Icon name='clock' size={14} /><span>{days < 0 ? tr('undated') : days <= 0 ? tr('today') : tr('{n} days ago', { n: nfmt(days) })}</span></li>
-        {facets.map((facet) => (
-          <li key={facet.key} className='deck-fact-word'><span>{facet.label}</span></li>
-        ))}
+        {place && <li><Icon name='globe' size={14} /><span>{place}</span></li>}
+        <li><Icon name='building' size={14} /><span>{mode}</span></li>
+        {experience && <li><Icon name='arrowUp' size={14} /><span>{experience}</span></li>}
       </ul>
 
-      {line && <p className='deck-gist'>{line}</p>}
+      {tags.length > 0 && (
+        <ul className='deck-tags'>{tags.map((tag) => <li key={tag}>{tag}</li>)}</ul>
+      )}
 
-      <dl className='deck-sheet'>
-        <div><dt>{tr('Where')}</dt><dd>{place || countryName(card.country || '') || <span className='deck-unstated'>{tr('not stated')}</span>}</dd></div>
-        <div><dt>{tr('Level')}</dt><dd>{level || <span className='deck-unstated'>{tr('not stated')}</span>}</dd></div>
-        <div><dt>{tr('Pay')}</dt><dd>{money || <span className='deck-unstated'>{tr('not stated')}</span>}</dd></div>
-        <div><dt>{tr('Listed by')}</dt><dd>{sourceLabel(card.source) || <span className='deck-unstated'>{tr('unknown')}</span>}</dd></div>
-      </dl>
+      {card.duty && <p className='deck-gist'>{card.duty}</p>}
+
+      {(fit !== 0 || why.length > 0) && (
+        <div className='deck-why'>
+          {fit !== 0 && (
+            <span className={`deck-fit ${fit > 0 ? 'is-like' : 'is-pass'}`} title={tr('How much this posting agrees with what you have kept')}>
+              <Icon name={fit > 0 ? 'check' : 'x'} size={12} />
+              {fit > 0 ? tr('{n}% your kind', { n: Math.abs(fit) }) : tr('{n}% unlike what you keep', { n: Math.abs(fit) })}
+            </span>
+          )}
+          {why.map((reason) => (
+            <span key={reason.key} className={`deck-chip ${reason.value > 0 ? 'is-like' : 'is-pass'}`} title={tr('{kept} kept, {passed} passed', { kept: reason.kept, passed: reason.passed })}>
+              <Icon name={reason.value > 0 ? 'arrowUp' : 'arrowDown'} size={11} />
+              {reason.label}
+            </span>
+          ))}
+        </div>
+      )}
 
       <footer className='deck-card-foot'>
-        {why.length ? (
-          <div className='deck-why'>
-            {why.map((reason) => (
-              <span key={reason.key} className={`deck-chip ${reason.value > 0 ? 'is-like' : 'is-pass'}`} title={tr('{kept} kept, {passed} passed', { kept: reason.kept, passed: reason.passed })}>
-                <Icon name={reason.value > 0 ? 'arrowUp' : 'arrowDown'} size={11} />
-                {reason.label}
-              </span>
-            ))}
-          </div>
-        ) : (
-          <span className='deck-why-hint'>{tr('Swipe a few and this card starts explaining itself.')}</span>
-        )}
+        <span className='deck-source'>
+          {card.more_cities ? `${tr('+{n} cities', { n: nfmt(card.more_cities) })} · ` : ''}
+          {sourceLabel(card.source || '')}
+        </span>
         <button type='button' className='deck-open' onClick={onOpen} title={tr('Open the posting')}>
           {tr('Read it')}<Icon name='arrowRight' size={13} />
         </button>
@@ -224,6 +194,7 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
   const [flung, setFlung] = useState<{ card: Card; verdict: Swipe } | null>(null);
   const [toast, setToast] = useState<{ text: string; undo?: boolean } | null>(null);
   const [tasteOpen, setTasteOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   // Only say the deck is empty when this page really came back empty.
   const [asked, setAsked] = useState(false);
   const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,7 +205,7 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
 
   // A hand is dealt from the deal it has. Changing a filter throws the hand
   // away rather than leaving cards the visitor just excluded on top.
-  const filterKey = `${filters.where}|${filters.level}|${filters.fresh}`;
+  const filterKey = `${filters.where}|${filters.level}|${filters.fresh}|${filters.kind || ''}|${filters.paid ? 1 : 0}`;
   const lastFilter = useRef(filterKey);
   useEffect(() => {
     if (!cards.length) {
@@ -398,7 +369,7 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
     <div className='landing public-page deck-page'>
       <a className='skip-link' href='#main'>{tr('Skip to content')}</a>
       <PublicHeader lang={lang} onLang={onLang} current='swipe' />
-      <main className='pub-main deck-main' id='main' tabIndex={-1}>
+      <main data-filters={filtersOpen ? 'open' : undefined} className='pub-main deck-main' id='main' tabIndex={-1}>
         <header className='deck-head'>
           <div>
             <p className='pub-kicker'><span className='pub-kicker-rule' aria-hidden='true' />{tr('The deck')}</p>
@@ -437,6 +408,9 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
           <div className='deck-mobile-bar'>
             <Link className='deck-mobile-brand' to='/'>Sift</Link>
             <div className='deck-mobile-actions'>
+              <button type='button' aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+                {tr('Filters')}{activeCount(filters) > 0 && <em>{nfmt(activeCount(filters))}</em>}
+              </button>
               <button type='button' onClick={() => setTasteOpen(true)}>
                 {tr('What it learned')}<em>{nfmt(learnedRows.length)}</em>
               </button>
@@ -642,6 +616,19 @@ function DeckFilters({
           <option value='mid'>{tr('Mid level')}</option>
           <option value='senior'>{tr('Senior too')}</option>
         </select>
+      </label>
+      <label className='deck-filter'>
+        <span>{tr('Type')}</span>
+        <select value={filters.kind || 'any'} onChange={(event) => onChange({ ...filters, kind: event.target.value as Filters['kind'] })}>
+          <option value='any'>{tr('Everything')}</option>
+          <option value='job'>{tr('Jobs')}</option>
+          <option value='internship'>{tr('Internship')}</option>
+          <option value='volunteer'>{tr('Volunteer')}</option>
+        </select>
+      </label>
+      <label className='deck-filter deck-filter-check'>
+        <input type='checkbox' checked={!!filters.paid} onChange={(event) => onChange({ ...filters, paid: event.target.checked })} />
+        <span>{tr('Pay shown')}</span>
       </label>
       <label className='deck-filter'>
         <span>{tr('Listed')}</span>

@@ -51,6 +51,11 @@ export type Card = {
   employment_type?: string | null;
   department?: string | null;
   liveness?: string | null;
+  /** Read from the posting when the card was dealt. */
+  duty?: string | null;
+  skills?: string[];
+  years?: number | null;
+  more_cities?: number;
   /** Weighted against weight_total, out of 100. */
   score?: number | null;
   weight?: number | null;
@@ -289,7 +294,10 @@ export function unlearn<T extends Taste>(taste: T, key: string): T {
  */
 export function deal(cards: Card[], taste: Taste, swiped: Record<string, unknown>, size = 8): Card[] {
   const known = new Set(Object.keys(swiped).map((id) => Number(id)));
-  const fresh = cards.filter((card) => !known.has(card.id));
+  // Another board or city carrying a role already answered is not a new card.
+  const role = (item: any) => `${item?.company || ''}|${item?.title || ''}`.toLowerCase().replace(/\s+/g, ' ').trim();
+  const answered = new Set(Object.values(swiped).filter((entry: any) => entry?.title).map(role));
+  const fresh = cards.filter((card) => !known.has(card.id) && !answered.has(role(card)));
   if (!taste.keptCount && !taste.passedCount) return fresh.slice(0, size);
   const noise = () => (Math.random() - 0.5) * 14;
   return fresh

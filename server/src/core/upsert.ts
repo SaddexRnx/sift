@@ -66,6 +66,8 @@ export type JobInputShape = {
   salaryMin?: number | null;
   salaryMax?: number | null;
   currency?: string | null;
+  /** The source gave the pay as a figure, so it replaces one read from the text. */
+  payStated?: boolean;
   employmentType?: string | null;
   department?: string | null;
   country?: string | null;
@@ -240,11 +242,11 @@ export function upsertMany(
   // Only what a merge decision reads. This runs once per posting on every
   // sweep; `SELECT *` meant reading a full description (and rewriting the row
   // below) for postings that had not changed a character.
-  const byIdentity = db.prepare('SELECT id, quality, last_seen_at, posted_at FROM jobs WHERE identity = ?');
+  const byIdentity = db.prepare('SELECT id, quality, last_seen_at, posted_at, salary_min, salary_max FROM jobs WHERE identity = ?');
   // The alias row plus just enough of the job row to decide the merge and to
   // reuse the stored simhash. No description is read: that is 10 KB a posting.
   const byAlias = db.prepare(
-    `SELECT js.job_id AS id, j.quality, j.last_seen_at, j.posted_at, j.description_hash, j.simhash
+    `SELECT js.job_id AS id, j.quality, j.last_seen_at, j.posted_at, j.salary_min, j.salary_max, j.description_hash, j.simhash
        FROM job_sources js LEFT JOIN jobs j ON j.id = js.job_id
       WHERE js.provider = ? AND js.external_id = ?`
   );
@@ -253,7 +255,7 @@ export function upsertMany(
   // descriptions (tens of MB for a big employer) for every posting written,
   // which is what made a 400-posting feed upsert take two seconds.
   const nearCandidates = db.prepare(
-    `SELECT id, title, company_norm, location, simhash, source, quality, canonical_url, last_seen_at, posted_at
+    `SELECT id, title, company_norm, location, simhash, source, quality, canonical_url, last_seen_at, posted_at, salary_min, salary_max
        FROM jobs WHERE company_norm = ? AND last_seen_at > ? AND simhash IS NOT NULL
       ORDER BY last_seen_at DESC LIMIT 300`
   );
@@ -268,9 +270,9 @@ export function upsertMany(
        description = CASE WHEN ? > 0 THEN ? ELSE description END,
        description_hash = CASE WHEN ? > 0 THEN ? ELSE description_hash END,
        simhash = COALESCE(?, simhash),
-       salary_min = COALESCE(salary_min, ?),
-       salary_max = COALESCE(salary_max, ?),
-       currency = COALESCE(currency, ?),
+       salary_min = CASE WHEN ? THEN ? ELSE COALESCE(salary_min, ?) END,
+       salary_max = CASE WHEN ? THEN ? ELSE COALESCE(salary_max, ?) END,
+       currency = CASE WHEN ? THEN ? ELSE COALESCE(currency, ?) END,
        location = CASE WHEN location = '' THEN ? ELSE location END,
        country = COALESCE(country, ?),
        apply_url = CASE WHEN apply_url IS NULL OR apply_url = '' THEN ? ELSE apply_url END,
@@ -292,7 +294,7 @@ export function upsertMany(
     targetId: number,
     r: ReturnType<typeof prepare>,
     input: JobInputShape,
-    existing: { quality?: number; last_seen_at?: string; posted_at?: string | null } | null
+    existing: { quality?: number; last_seen_at?: string; posted_at?: string | null; salary_min?: number | null; salary_max?: number | null } | null
   ) => {
     const existingQuality = Number(existing?.quality || 0);
     const better = r.description.length > 400 && r.quality > existingQuality ? 1 : 0;
@@ -308,7 +310,9 @@ export function upsertMany(
     const redated =
       !!r.posted_at &&
       (!existing?.posted_at || Date.parse(existing.posted_at) - Date.parse(r.posted_at) > 3600_000);
-    if (better === 0 && seenRecently && !redated) {
+    const stated = input.payStated ? 1 : 0;
+    const repaid = !!stated && (existing?.salary_min !== r.salary_min || existing?.salary_max !== r.salary_max);
+    if (better === 0 && seenRecently && !redated && !repaid) {
       addSource.run(targetId, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
       ids.push(targetId);
       merged++;
@@ -317,7 +321,8 @@ export function upsertMany(
     }
     enrich.run(
       better, r.description, better, r.description_hash, r.simhash,
-      r.salary_min, r.salary_max, r.currency, r.location, r.country, r.apply_url,
+      stated, r.salary_min, r.salary_min, stated, r.salary_max, r.salary_max, stated, r.currency, r.currency,
+      r.location, r.country, r.apply_url,
       r.posted_at, r.posted_at, r.posted_at, r.posted_at,
       r.quality, now, targetId
     );
