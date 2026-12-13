@@ -148,9 +148,9 @@ export function serverText(text: string): string {
     [/^(\d+) pages\. Cut the oldest roles or switch to the Compact theme\.$/, (m) => `${m[1]} pages. Retirez les postes les plus anciens ou passez au thème Compact.`],
     [/^(\d+) KB, standard fonts, no images — nothing here needs to be downloaded to be read\.$/, (m) => `${m[1]} Ko, polices standard, aucune image — rien à télécharger pour être lu.`],
     [/^(\d+) of (\d+) named skills appear in the document(?:; missing (.+))?\.$/, (m) => `${m[1]} des ${m[2]} compétences nommées figurent dans le document${m[3] ? ` ; manquantes : ${m[3]}` : ''}.`],
-    [/^Posted elsewhere about (.+) before it reached this board\. The body is usually copied verbatim from an older listing — the seat may be long filled\.$/, (m) => `Publiée ailleurs il y a environ ${frDuration(m[1])} avant d’arriver sur cette entreprise. Le texte est généralement copié tel quel d’une annonce plus ancienne — le poste est peut-être pourvu depuis longtemps.`],
+    [/^First listed about (.+) before this copy appeared\. The body is usually copied verbatim from an older listing, so the seat may be long filled\.$/, (m) => `Parue pour la première fois environ ${frDuration(m[1])} avant cette copie. Le texte est généralement copié tel quel d’une annonce plus ancienne — le poste est peut-être pourvu depuis longtemps.`],
     [/^Open for (.+)\. Listings past two months often stay up while the hire is paused or already made\. Weigh it, don't skip it\.$/, (m) => `Ouverte depuis ${frDuration(m[1])}. Les annonces de plus de deux mois restent souvent en ligne pendant qu’un recrutement est suspendu ou déjà conclu. À peser, pas à écarter.`],
-    [/^Open for (.+)\. Getting on in the tooth — apply soon or move on\.$/, (m) => `Ouverte depuis ${frDuration(m[1])}. Elle commence à dater — postulez vite ou passez à autre chose.`]
+    [/^Open for (.+)\. Getting on in the tooth, so apply soon or move on\.$/, (m) => `Ouverte depuis ${frDuration(m[1])}. Elle commence à dater — postulez vite ou passez à autre chose.`]
   ];
   for (const [re, fn] of table) {
     const m = text.match(re);

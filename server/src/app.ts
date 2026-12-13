@@ -1294,7 +1294,7 @@ router.get('/api/scout', (ctx) => {
     "j.liveness <> 'gone'",
     'j.first_seen_at >= ?',
   ];
-  const params: unknown[] = [u.id, minScore, new Date(Date.now() - days * 864e5).toISOString()];
+  const params: (string | number)[] = [u.id, minScore, new Date(Date.now() - days * 864e5).toISOString()];
   if (since) {
     where.push('j.first_seen_at > ?');
     params.push(since);
