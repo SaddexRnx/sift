@@ -120,7 +120,10 @@ function StackCard({
 
       {/* Pay is what a reader weighs first. Without it the title takes the top. */}
       <div className={`deck-lead ${money ? '' : 'is-unpaid'}`}>
-        {money && <p className='deck-pay'>{money}<small>{tr('per year')}</small></p>}
+        {money && (
+          // A small figure may be monthly from a source that did not say, so it is not called yearly.
+          <p className='deck-pay'>{money}{Math.max(Number(card.salary_min) || 0, Number(card.salary_max) || 0) >= 12000 && <small>{tr('per year')}</small>}</p>
+        )}
         <h3>{card.title}</h3>
         {!money && <p className='deck-nopay'>{tr('Pay not listed')}</p>}
       </div>
