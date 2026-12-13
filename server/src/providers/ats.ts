@@ -6,7 +6,7 @@
  * codebase knows what a Greenhouse response looks like.
  */
 import { fetchJson, fetchJsonPost, fetchText, parseFeed, mapLimit } from '../core/fetch.ts';
-import { clean, decodeEntities, stripHtml, parseDate } from '../core/normalize.ts';
+import { clean, countryFromLocation, decodeEntities, stripHtml, parseDate } from '../core/normalize.ts';
 import type { Provider, ProviderCtx, Company } from './types.ts';
 
 function companyName(c: Company | undefined, fallback: string): string {
@@ -14,6 +14,29 @@ function companyName(c: Company | undefined, fallback: string): string {
 }
 
 // ─── Greenhouse ─────────────────────────────────────────────────────────────
+
+/**
+ * The yearly range for the posting's own country, else the first one. Hourly
+ * figures are left out: shown as a salary they would be badly wrong.
+ */
+export function greenhousePay(ranges: any, location: string) {
+  const yearly = (Array.isArray(ranges) ? ranges : []).filter(
+    (r: any) => Number(r?.min_cents) >= 1_200_000 && Number(r?.max_cents || r?.min_cents) <= 90_000_000
+  );
+  if (!yearly.length) return {};
+  const code = countryFromLocation(location);
+  const names = code
+    ? [new Intl.DisplayNames(['en'], { type: 'region' }).of(code), code === 'US' ? 'U.S.' : code === 'GB' ? 'UK' : '']
+    : [];
+  const local = yearly.find((r: any) => names.some((n) => n && String(r.title || '').toLowerCase().includes(n.toLowerCase())));
+  const range = local || yearly[0];
+  return {
+    salaryMin: Math.round(range.min_cents / 100),
+    salaryMax: Math.round((range.max_cents || range.min_cents) / 100),
+    currency: range.currency_type || null,
+    payStated: true,
+  };
+}
 
 export const greenhouse: Provider = {
   id: 'greenhouse',
@@ -28,7 +51,7 @@ export const greenhouse: Provider = {
     let data: any;
     try {
       data = await fetchJson(
-        `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(token)}/jobs?content=true`,
+        `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(token)}/jobs?content=true&pay_transparency=true`,
         { timeout: 45_000 }
       );
     } catch {
@@ -44,6 +67,7 @@ export const greenhouse: Provider = {
       url: j.absolute_url || `https://boards.greenhouse.io/${token}/jobs/${j.id}`,
       applyUrl: j.absolute_url,
       description: decodeEntities(String(j.content || '')),
+      ...greenhousePay(j.pay_input_ranges, j.location?.name || ''),
       // updated_at moves on every edit, so a year-old posting looked new.
       postedAt: parseDate(j.first_published || j.updated_at || j.created_at),
       department: clean(j.departments?.[0]?.name || '', 120),

@@ -17,11 +17,16 @@ export type Fresh = 'day' | '3days' | 'week';
 export const FRESH_DAYS: Record<Fresh, number> = { day: 1, '3days': 3, week: 7 };
 export type Level = 'any' | 'junior' | 'mid' | 'senior';
 
+export type Kind = 'any' | 'job' | 'internship' | 'volunteer';
 export type Filters = {
   /** Empty means every country; 'remote' is the remote-only switch. */
   where: string;
   level: Level;
   fresh: Fresh;
+  /** Absent means everything. */
+  kind?: Kind;
+  /** Only cards that state their pay. */
+  paid?: boolean;
 };
 
 export const NO_FILTERS: Filters = { where: '', level: 'any', fresh: 'week' };
@@ -33,7 +38,10 @@ export function loadFilters(store: Pick<Storage, 'getItem'> = localStorage): Fil
     const raw = store.getItem(KEY);
     if (!raw) return NO_FILTERS;
     const parsed = JSON.parse(raw) as Partial<Filters>;
+    const kind = parsed.kind === 'job' || parsed.kind === 'internship' || parsed.kind === 'volunteer' ? parsed.kind : null;
     return {
+      ...(kind ? { kind } : {}),
+      ...(parsed.paid === true ? { paid: true } : {}),
       where: typeof parsed.where === 'string' ? parsed.where : '',
       level: parsed.level === 'junior' || parsed.level === 'mid' || parsed.level === 'senior' ? parsed.level : 'any',
       // 'any' and 'month' were saved by the deck before the week limit.
@@ -49,7 +57,8 @@ export function saveFilters(filters: Filters, store: Pick<Storage, 'setItem'> = 
 }
 
 export function activeCount(filters: Filters): number {
-  return (filters.where ? 1 : 0) + (filters.level === 'any' ? 0 : 1) + (filters.fresh === 'week' ? 0 : 1);
+  return (filters.where ? 1 : 0) + (filters.level === 'any' ? 0 : 1) + (filters.fresh === 'week' ? 0 : 1) +
+    (!filters.kind || filters.kind === 'any' ? 0 : 1) + (filters.paid ? 1 : 0);
 }
 
 /** The seniority a title states, where it states one. */
@@ -81,7 +90,15 @@ function whereFits(card: Card, where: string): boolean {
   return (card.country ?? '').toLowerCase() === where.toLowerCase();
 }
 
+function kindFits(card: Card, kind: Kind | undefined): boolean {
+  if (!kind || kind === 'any') return true;
+  const type = card.employment_type || '';
+  return kind === 'job' ? type !== 'internship' && type !== 'volunteer' : type === kind;
+}
+
 export function matches(card: Card, filters: Filters): boolean {
+  if (!kindFits(card, filters.kind)) return false;
+  if (filters.paid && salaryBand(card.salary_min, card.salary_max) === 'salary-unstated') return false;
   return whereFits(card, filters.where) && fitsLevel(card, filters.level) && recentEnough(card, filters.fresh);
 }
 

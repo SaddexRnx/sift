@@ -31,7 +31,8 @@ import { upsertMany } from './core/upsert.ts';
 import { getDb } from './db.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
 import { stockholmTime } from './providers/aggregators.ts';
-import { greenhouse } from './providers/ats.ts';
+import { greenhouse, greenhousePay } from './providers/ats.ts';
+import { dutyLine, pickDeal, skillsIn, yearsIn } from './core/cardfacts.ts';
 import { prepare } from './core/upsert.ts';
 import { blockedAddress, safeFetch, BlockedAddressError } from './core/guard.ts';
 import { DatabaseSync } from 'node:sqlite';
@@ -1194,4 +1195,49 @@ test("a date months earlier is stored at once, a few minutes is left for the dai
   assert.equal(stored(), "2026-03-01T00:00:00.000Z");
   send("2026-12-12T00:00:00Z");
   assert.equal(stored(), "2026-03-01T00:00:00.000Z");
+});
+
+// ── card facts ──────────────────────────────────────────────────────────────
+
+const AD = [
+  'About us', 'Acme is a leading company that partners with teams across the nation.', '',
+  "What you'll do", '• Build and run payment services in a small team.', '',
+  'Requirements', '• 5+ years of professional experience with TypeScript, PostgreSQL, AWS and Docker.',
+].join('\n');
+
+test('a card line comes from the duties section, never from the company introduction', () => {
+  assert.equal(dutyLine(AD), 'Build and run payment services in a small team.');
+  assert.equal(dutyLine('About us\nAcme is a leading company that partners with teams across the nation.'), null);
+  assert.equal(dutyLine('The role is based in Berlin and reports to the head of the whole department.\nMore text follows here.'), null);
+  assert.equal(dutyLine('Deine Aufgaben:\n- Du baust und betreibst unsere Plattform mit dem Team.'), 'Du baust und betreibst unsere Plattform mit dem Team.');
+  assert.ok(dutyLine('Responsibilities\n' + 'Coordinate the warehouse '.repeat(10))!.length <= 100);
+});
+
+test('at most three skills, and years only when they are about experience', () => {
+  assert.deepEqual(skillsIn(AD), ['TypeScript', 'PostgreSQL', 'AWS']);
+  assert.deepEqual(skillsIn('You excel at teamwork and react to change.'), []);
+  assert.equal(yearsIn(AD), 5);
+  assert.equal(yearsIn('We were founded 12 years ago.'), null);
+});
+
+test('a deal shows a role once and does not let one source fill it', () => {
+  const row = (id: number, source: string, title = 'Role ' + id) => ({ id, source, title, company_norm: 'acme' });
+  assert.deepEqual(pickDeal([row(1, 'a', 'Cook'), row(2, 'b', 'Cook'), row(3, 'b')], 10, 5), [1, 3]);
+  const busy = [1, 2, 3, 4, 5, 6].map((n) => row(n, 'a'));
+  assert.deepEqual(pickDeal([...busy, row(7, 'b')], 4, 2), [1, 2, 7]);
+});
+
+test('Greenhouse pay is read in whole units, for the posting country', () => {
+  const ranges = [
+    { min_cents: 11520000, max_cents: 19440000, currency_type: 'USD', title: 'United States Salary Range' },
+    { min_cents: 6000000, max_cents: 9000000, currency_type: 'GBP', title: 'United Kingdom Salary Range' },
+  ];
+  assert.deepEqual(greenhousePay(ranges, 'Remote, United Kingdom'), { salaryMin: 60000, salaryMax: 90000, currency: 'GBP', payStated: true });
+  assert.equal(greenhousePay(ranges, 'Austin, TX').salaryMin, 115200);
+  assert.deepEqual(greenhousePay([{ min_cents: 2500, max_cents: 3500, currency_type: 'USD' }], 'Austin, TX'), {});
+});
+
+test('a role already answered is not dealt again under another id', () => {
+  const state = recordSwipe(EMPTY_DECK, card(1), 'passed');
+  assert.deepEqual(deal([card(2), card(3, { title: 'Data Engineer' })], state, state.swipes, 5).map((c) => c.id), [3]);
 });
