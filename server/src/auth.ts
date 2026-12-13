@@ -56,7 +56,10 @@ export function resolveUser(ctx: Ctx): User | null {
   const apiKey = process.env.API_KEY;
   if (apiKey) {
     const header = String(ctx.req.headers.authorization || '');
-    if (header.startsWith('Bearer ') && header.slice(7) === apiKey) {
+    // The key is for read-only automation: it authenticates reads and nothing else.
+    const reading = ctx.req.method === 'GET' || ctx.req.method === 'HEAD';
+    // Hashes first, so the comparison takes the same time whatever was sent.
+    if (reading && header.startsWith('Bearer ') && timingSafeEqual(Buffer.from(sha256(header.slice(7))), Buffer.from(sha256(apiKey)))) {
       const admin = getDb()
         .prepare("SELECT id, email, name, role FROM users WHERE role = 'admin' ORDER BY id LIMIT 1")
         .get() as User | undefined;

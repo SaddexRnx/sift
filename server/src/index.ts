@@ -64,7 +64,8 @@ if (lagLimit > 0) {
   }, 500).unref();
 }
 
-const { port } = await router.listen(PORT);
+// Behind a reverse proxy on the same machine, set HOST=127.0.0.1.
+const { port } = await router.listen(PORT, process.env.HOST || undefined);
 // A sweep that died mid-run leaves the stored counts behind (an interrupted
 // import is not a scan end). Refresh them a little after boot — not during it,
 // and not while the first page is loading — so Today does not keep showing the

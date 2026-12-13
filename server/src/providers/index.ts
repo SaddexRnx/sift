@@ -13,7 +13,7 @@ import { OPEN_FEED_PROVIDERS } from './openfeeds.ts';
 import { AGGREGATOR_PROVIDERS } from './aggregators.ts';
 import { simplify2027, simplifyNewGrad } from './internships.ts';
 import { volunteerconnector } from './volunteer.ts';
-import { fetchText } from '../core/fetch.ts';
+import { safeFetch } from '../core/guard.ts';
 
 export const ALL_PROVIDERS: Provider[] = [...ATS_PROVIDERS, ...FEED_PROVIDERS, simplify2027, simplifyNewGrad, volunteerconnector, ...OPEN_FEED_PROVIDERS, ...AGGREGATOR_PROVIDERS];
 
@@ -105,7 +105,11 @@ export async function detectAts(rawUrl: string): Promise<Detected & { careers_ur
     if (VENDOR_HOST.test(u.hostname)) name = prettyToken(direct.token);
     return { ...direct, careers_url: rawUrl, name };
   }
-  const html = await fetchText(rawUrl, { timeout: 25_000, accept: 'text/html' }).catch(() => '');
+  // Typed by a person, so it goes through the guard. A refused address reads the
+  // same as a page with no board on it, which tells a prober nothing.
+  const html = await safeFetch(rawUrl, { timeout: 25_000, headers: { accept: 'text/html', 'user-agent': 'Sift/0.1 (board detection)' } })
+    .then((res) => (res.ok ? res.text() : ''))
+    .catch(() => '');
   for (const sig of HTML_SIGNATURES) {
     if (!sig.re.test(html)) continue;
     const token = sig.token(html, u);

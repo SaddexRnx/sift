@@ -105,12 +105,21 @@ async function readBody(req: IncomingMessage): Promise<any> {
   return { _raw: text };
 }
 
+function safeDecode(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 export function parseCookies(header = ''): Record<string, string> {
   const out: Record<string, string> = {};
   for (const part of header.split(';')) {
     const i = part.indexOf('=');
     if (i < 0) continue;
-    out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    const value = safeDecode(part.slice(i + 1).trim());
+    if (value !== null) out[part.slice(0, i).trim()] = value;
   }
   return out;
 }
@@ -172,16 +181,18 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
   function match(method: string, pathname: string) {
     const segs = pathname.split('/').filter(Boolean);
     for (const r of routes) {
+      let malformed = false;
       if (r.method !== method) continue;
       if (r.parts.length !== segs.length) continue;
       const params: Record<string, string> = {};
       let ok = true;
       for (let i = 0; i < r.parts.length; i++) {
         const p = r.parts[i];
-        if (p.startsWith(':')) params[p.slice(1)] = decodeURIComponent(segs[i]);
+        // A stray % is a bad address from the caller, not a server fault.
+        if (p.startsWith(':')) params[p.slice(1)] = safeDecode(segs[i]) ?? (malformed = true, '');
         else if (p !== segs[i]) { ok = false; break; }
       }
-      if (ok) return { handler: r.handler, params };
+      if (ok) return { handler: r.handler, params, malformed };
     }
     return null;
   }
@@ -210,6 +221,9 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
     const pathname = url.pathname;
 
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    // Only where the site is served over HTTPS. One day for now: browsers cannot
+    // click past a bad certificate once they have seen this.
+    if (process.env.SECURE_COOKIES === 'true') res.setHeader('strict-transport-security', 'max-age=86400');
     if (pathname.startsWith('/api/')) res.setHeader('cache-control', 'no-store');
 
     if (req.method === 'OPTIONS') {
@@ -231,6 +245,7 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
     }
 
     const hit = match(req.method || 'GET', pathname);
+    if (hit?.malformed) return json(res, 400, { error: 'Malformed address', code: 'bad_request' });
     if (hit) {
       let body: any = {};
       try {
@@ -307,7 +322,7 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
     put,
     delete: del,
     setUserResolver,
-    listen(port: number) {
+    listen(port: number, host?: string) {
       const server = createServer((req, res) => {
         handle(req, res).catch((e) => {
           console.error('unhandled', e);
@@ -315,7 +330,7 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
         });
       });
       return new Promise<{ port: number; close: () => void }>((ok) => {
-        server.listen(port, () => {
+        server.listen({ port, host }, () => {
           const addr = server.address();
           const actual = typeof addr === 'object' && addr ? addr.port : port;
           ok({ port: actual, close: () => server.close() });

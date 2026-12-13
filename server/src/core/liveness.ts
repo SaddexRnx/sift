@@ -8,6 +8,7 @@
  * wasting someone's afternoon.
  */
 import { getDb, nowIso } from '../db.ts';
+import { safeFetch } from './guard.ts';
 
 export type LivenessStatus = 'live' | 'gone' | 'unknown';
 
@@ -68,10 +69,9 @@ export async function checkJobUrl(rawUrl: string): Promise<LivenessResult> {
   }
 
   try {
-    const res = await fetch(url, {
-      redirect: 'follow',
+    const res = await safeFetch(url, {
       headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
-      signal: AbortSignal.timeout(12_000),
+      timeout: 12_000,
     });
     const finalUrl = res.url || rawUrl;
     // A posting that 404s to the careers root is the classic Greenhouse/Lever

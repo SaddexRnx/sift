@@ -313,7 +313,7 @@ export const bamboohr: Provider = {
     const details = await mapLimit(list.slice(0, detailCap), 4, async (j: any) => {
       try {
         const d = await fetchJson(
-          `https://${token}.bamboohr.com/careers/${j.id}/detail`,
+          `https://${encodeURIComponent(token)}.bamboohr.com/careers/${encodeURIComponent(j.id)}/detail`,
           { timeout: 20_000, minGapMs: 120 }
         );
         return stripHtml(d?.jobOpening?.description || d?.jobOpening?.descriptionHtml || '');
@@ -433,7 +433,9 @@ export const workday: Provider = {
     if (!tenant || !site) throw new Error('Workday token must look like "tenant|SiteId"');
     let host = 'myworkdayjobs.com';
     try {
-      if (company?.careers_url) host = new URL(company.careers_url).host;
+      // Only Workday's own domains: the address came from whoever added the board.
+      const given = company?.careers_url ? new URL(company.careers_url).hostname : '';
+      if (/\.(myworkdayjobs|myworkdaysite)\.com$/i.test(given)) host = given;
     } catch {
       /* default */
     }

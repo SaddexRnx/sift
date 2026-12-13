@@ -11,16 +11,16 @@
 import { fetchJson } from '../core/fetch.ts';
 import { stripHtml, parseDate } from '../core/normalize.ts';
 import { bestJobPosting } from '../core/jsonld.ts';
+import { safeFetch } from '../core/guard.ts';
 import { getDb, nowIso } from '../db.ts';
 
 const UA = 'Sift/0.1 (+https://github.com/sift; posting detail)';
 
 async function postingFromPage(url: string) {
   try {
-    const res = await fetch(url, {
-      redirect: 'follow',
+    const res = await safeFetch(url, {
       headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' },
-      signal: AbortSignal.timeout(15_000),
+      timeout: 15_000,
     });
     if (!res.ok) return null;
     const type = res.headers.get('content-type') || '';

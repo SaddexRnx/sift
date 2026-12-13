@@ -198,12 +198,13 @@ Everything lives in `.env` (copy `.env.example`). All of it is optional.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `4173` | HTTP port |
+| `HOST` | all interfaces | Set to `127.0.0.1` behind a reverse proxy on the same machine |
 | `DATA_DIR` | `./data` | Where `sift.db` lives; back up this folder |
 | `REGISTRATION` | `open` | `open`, `invite`, or `closed` |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | none | Bootstrap the first admin on an empty database |
 | `SECURE_COOKIES` | `false` | Set to `true` behind HTTPS |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for client IP; only behind a proxy |
-| `API_KEY` | none | Bearer token for read-only automation |
+| `API_KEY` | none | Bearer token for read-only automation (`GET` requests only) |
 | `SCAN_EVERY_HOURS` | `6` | Sweep cadence; `0` disables the scheduler |
 | `SCAN_PAGE_CAP` | `2000` | Max postings kept per provider per sweep |
 | `SCAN_CONCURRENCY` | `6` | Boards and feeds fetched at once |
@@ -410,6 +411,9 @@ Base URL   http://localhost:11434/v1     (Ollama on your own machine)
 Model      llama3.1:8b
 API key    anything                      (Ollama ignores it)
 ```
+
+Only an admin can point a model at this machine or a private network. Member
+accounts can use public addresses only.
 
 Press **Test** and Sift sends one short prompt and prints the answer. When a
 packet is prepared with a model connected, the CV summary, letter and email are

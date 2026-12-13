@@ -8,6 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 
 import {
   normTitle,
@@ -24,6 +25,7 @@ import {
   qualityScore,
 } from './core/normalize.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
+import { blockedAddress, safeFetch, BlockedAddressError } from './core/guard.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, savePacketVersion, updatePacketStatus } from './core/application.ts';
 import { extractCvFacts } from './core/cv.ts';
@@ -1072,4 +1074,37 @@ test('filters are remembered per device, and a broken value does not throw', () 
   assert.deepEqual(loadFilters(store), NO_FILTERS);
   assert.equal(activeCount({ where: '', level: 'any', fresh: 'any' }), 0);
   assert.equal(activeCount({ where: 'us', level: 'mid', fresh: 'any' }), 2);
+});
+// ── outbound guard ──────────────────────────────────────────────────────────
+
+test('members cannot reach this machine, its network or the metadata service', () => {
+  for (const ip of ['127.0.0.1', '10.0.0.5', '172.20.1.1', '192.168.1.1', '100.100.1.1', '169.254.169.254', '0.0.0.0', '::1', '::', 'fd7a:115c:a1e0::1', 'fe80::1', '::ffff:127.0.0.1', '::ffff:169.254.169.254', 'not-an-ip']) {
+    assert.equal(blockedAddress(ip), true, ip);
+  }
+  for (const ip of ['8.8.8.8', '1.1.1.1', '100.128.0.1', '172.32.0.1', '2606:4700::1111']) {
+    assert.equal(blockedAddress(ip), false, ip);
+  }
+});
+
+test('the owner may use a local model, but never the metadata service', () => {
+  assert.equal(blockedAddress('127.0.0.1', true), false);
+  assert.equal(blockedAddress('::1', true), false);
+  assert.equal(blockedAddress('169.254.169.254', true), true);
+});
+
+test('a refused address is refused by name as well as by number', async () => {
+  for (const url of ['http://127.0.0.1:1/', 'http://[::1]:1/', 'http://localhost:1/', 'http://2130706433:1/', 'file:///etc/passwd']) {
+    await assert.rejects(() => safeFetch(url), BlockedAddressError, url);
+  }
+});
+
+test('a redirect is checked like the first address', async () => {
+  const server = createServer((_req, res) => res.writeHead(302, { location: 'http://169.254.169.254/latest' }).end());
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as { port: number };
+  try {
+    await assert.rejects(() => safeFetch(`http://127.0.0.1:${port}/`, { allowPrivate: true }), BlockedAddressError);
+  } finally {
+    server.close();
+  }
 });
