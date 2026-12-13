@@ -431,7 +431,18 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
           index={totalIndex}
         />
 
-        <div className='deck-stage-wrap'>
+        <div className='deck-stage-wrap deck-stage-wrap-cards'>
+          {/* The phone card covers the page, so the way back to Likes and to
+              what the deck learned travels with it. */}
+          <div className='deck-mobile-bar'>
+            <Link className='deck-mobile-brand' to='/'>Sift</Link>
+            <div className='deck-mobile-actions'>
+              <button type='button' onClick={() => setTasteOpen(true)}>
+                {tr('What it learned')}<em>{nfmt(learnedRows.length)}</em>
+              </button>
+              <Link to='/likes'>{tr('Likes')}<em>{nfmt(state.saved.length)}</em></Link>
+            </div>
+          </div>
           <div className='deck-stage' aria-live='polite'>
             {result.error && !cards.length ? (
               <div className='deck-empty'>
@@ -480,7 +491,9 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
               </>
             )}
           </div>
+        </div>
 
+        <div className='deck-stage-wrap deck-stage-wrap-rail'>
           <aside className='deck-rail'>
             <div className='deck-learned'>
               <div className='deck-rail-head'>
@@ -516,16 +529,18 @@ export default function PublicDeck({ lang, onLang }: { lang: string; onLang: (la
         </div>
 
         <div className='deck-controls'>
-          <button type='button' className='deck-btn deck-btn-pass' onClick={() => top && swipe(top, 'passed')} disabled={!top} title={tr('Pass (←)')}>
+          {/* On a phone the two verdicts are the thumb's; Read and Undo sit
+              between them, smaller, where a thumb can still reach them. */}
+          <button type='button' className='deck-btn deck-btn-pass' onClick={() => top && swipe(top, 'passed')} disabled={!top} title={tr('Pass (←)')} aria-label={tr('Pass')}>
             <Icon name='x' size={19} /><span>{tr('Pass')}</span>
           </button>
-          <button type='button' className='deck-btn deck-btn-undo' onClick={takeBack} disabled={!done} title={tr('Undo (Z)')}>
+          <button type='button' className='deck-btn deck-btn-undo' onClick={takeBack} disabled={!done} title={tr('Undo (Z)')} aria-label={tr('Undo')}>
             <Icon name='refresh' size={16} /><span>{tr('Undo')}</span>
           </button>
-          <button type='button' className='deck-btn deck-btn-read' onClick={() => top && open(top)} disabled={!top} title={tr('Read the posting (↑)')}>
+          <button type='button' className='deck-btn deck-btn-read' onClick={() => top && open(top)} disabled={!top} title={tr('Read the posting (↑)')} aria-label={tr('Read')}>
             <Icon name='arrowUp' size={16} /><span>{tr('Read')}</span>
           </button>
-          <button type='button' className='deck-btn deck-btn-keep' onClick={() => top && swipe(top, 'kept')} disabled={!top} title={tr('Keep (→)')}>
+          <button type='button' className='deck-btn deck-btn-keep' onClick={() => top && swipe(top, 'kept')} disabled={!top} title={tr('Keep (→)')} aria-label={tr('Keep')}>
             <Icon name='bookmark' size={18} /><span>{tr('Keep')}</span>
           </button>
         </div>
