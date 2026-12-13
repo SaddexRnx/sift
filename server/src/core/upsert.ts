@@ -49,6 +49,7 @@ import {
   parseDate,
   parseSalary,
   qualityScore,
+  samePlace,
   simhash,
   stripHtml,
 } from './normalize.ts';
@@ -120,6 +121,28 @@ function jaccard(a: Set<string>, b: Set<string>): number {
 
 export function jobIdentity(provider: string, externalId: string): string {
   return digest('sha1', `${provider}|${externalId}`, 'hex');
+}
+
+const DAY = 864e5;
+
+/**
+ * The same company and title on two different boards, near in time, in places
+ * that can be one place. Never applied within a board: two ids there are two jobs.
+ */
+export function sameRole(
+  a: { title: string; location: string; simhash?: string | null; posted_at?: string | null; first_seen_at?: string | null; source: string },
+  b: { title: string; location: string; simhash?: string | null; posted_at?: string | null; first_seen_at?: string | null; source: string }
+): boolean {
+  if (a.source === b.source || normTitle(a.title) !== normTitle(b.title)) return false;
+  if (!samePlace(a.location, b.location)) return false;
+  const when = (x: typeof a) => Date.parse(x.posted_at || x.first_seen_at || '') || Date.now();
+  if (Math.abs(when(a) - when(b)) > 30 * DAY) return false;
+  return !a.simhash || !b.simhash || hamming(a.simhash, b.simhash) <= 14;
+}
+
+/** Whether two titles are close enough to trust a shared apply link. */
+export function titlesAgree(a: string, b: string): boolean {
+  return jaccard(titleTokens(a), titleTokens(b)) >= 0.6;
 }
 
 /**
@@ -259,6 +282,19 @@ export function upsertMany(
        FROM jobs WHERE company_norm = ? AND last_seen_at > ? AND simhash IS NOT NULL
       ORDER BY last_seen_at DESC LIMIT 300`
   );
+  const byRole = db.prepare(
+    `SELECT id, title, location, simhash, source, quality, last_seen_at, posted_at, first_seen_at, salary_min, salary_max
+       FROM jobs WHERE company_norm = ? AND lower(title) = lower(?) AND source <> ? LIMIT 20`
+  );
+  // The apply link, followed both ways: an aggregator arriving after the
+  // employer's own posting, and the employer's posting arriving after it.
+  const LINKED = 'j.id, j.title, j.quality, j.last_seen_at, j.posted_at, j.salary_min, j.salary_max';
+  const byApplyLink = db.prepare(
+    `SELECT ${LINKED} FROM job_sources s JOIN jobs j ON j.id = s.job_id WHERE s.url = ? AND s.provider <> ? LIMIT 5`
+  );
+  const byLinkedFrom = db.prepare(
+    `SELECT ${LINKED} FROM jobs j WHERE j.apply_url = ? AND j.apply_url <> j.canonical_url AND j.source <> ? LIMIT 5`
+  );
   const insertJob = db.prepare(
     `INSERT INTO jobs (identity, fingerprint, simhash, title, company, company_norm, location, country, remote,
       employment_type, department, seniority, description, description_hash, salary_min, salary_max,
@@ -391,6 +427,21 @@ export function upsertMany(
           }
         }
   
+        // 5. Another board, same role, one of them only saying "Remote".
+        if (!target) {
+          const incoming = { ...r, source: providerId, first_seen_at: now };
+          target = (byRole.all(r.company_norm, r.title, providerId) as any[]).find((cand) => sameRole(cand, incoming)) || null;
+        }
+
+        // 6. One board links to the other.
+        if (!target) {
+          const linked = [
+            ...(r.apply_url !== r.canonical_url ? (byApplyLink.all(r.apply_url, providerId) as any[]) : []),
+            ...(byLinkedFrom.all(r.canonical_url, providerId) as any[]),
+          ];
+          target = linked.find((cand) => titlesAgree(cand.title, r.title)) || null;
+        }
+
         if (target) {
           mergeInto(Number(target.id), r, input, target);
           continue;

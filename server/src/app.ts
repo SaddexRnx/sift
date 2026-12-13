@@ -558,11 +558,20 @@ async function loadPublicJobs(query: URLSearchParams) {
   };
 }
 
+/** A posting, or the one it was folded into. */
+function jobById(db: ReturnType<typeof getDb>, id: number): any {
+  const one = db.prepare('SELECT * FROM jobs WHERE id = ?');
+  const job = one.get(id);
+  if (job) return job;
+  const moved = db.prepare('SELECT job_id FROM job_merges WHERE old_id = ?').get(id) as any;
+  return moved ? one.get(moved.job_id) : undefined;
+}
+
 router.get('/api/public/jobs/:id', (ctx) => {
   const id = Number(ctx.params.id);
   if (!Number.isSafeInteger(id) || id <= 0) throw bad('Invalid job id');
   const db = getDb();
-  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as any;
+  const job = jobById(db, id);
   if (!job) throw notFound('That posting is not in the index');
   const description = repairMojibake(String(job.description || '')).slice(0, 30000);
   const contacts = findContacts(description)
@@ -1343,7 +1352,7 @@ router.get('/api/scout', (ctx) => {
 router.get('/api/jobs/:id', async (ctx) => {
   const u = requireUser(ctx);
   const db = getDb();
-  const job = db.prepare('SELECT * FROM jobs WHERE id = ?').get(Number(ctx.params.id)) as any;
+  const job = jobById(db, Number(ctx.params.id));
   if (!job) throw notFound('That posting is not in the index');
   await enrichIfThin(job);
   const uj = db.prepare('SELECT * FROM user_jobs WHERE user_id = ? AND job_id = ?').get(u.id, job.id) as any;

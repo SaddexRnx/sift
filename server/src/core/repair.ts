@@ -8,6 +8,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
 import { parseSalary, detectRemote, countryFromJob, qualityScore, fingerprint } from './normalize.ts';
+import { sameRole, titlesAgree } from './upsert.ts';
+import { ATS_IDS } from '../providers/index.ts';
 
 export function repairDerived(dbPath?: string) {
   const path = dbPath || resolve(process.env.DATA_DIR || './data', 'sift.db');
@@ -53,104 +55,104 @@ export function repairDerived(dbPath?: string) {
 }
 
 /**
- * Merge postings that are the same job, after the fact.
+ * Fold postings that two boards both carry and that are already in the index.
  *
- * The insert-time rules keep new duplicates out; this cleans up everything
- * that was already in the index before those rules existed, or that arrived
- * while a board was mid-repost. Two rows fold when they share a fingerprint
- * and their bodies are near-identical. The survivor is the richer row; the
- * loser's sources and its per-user state move across before it is deleted.
+ * Safe to run beside the live server: it reads no descriptions, commits a few
+ * rows at a time, and pauses between. Run it between sweeps. What it removes is
+ * recorded in job_merges, so old links keep working.
  */
-export function dedupeCorpus(dbPath?: string) {
-  const { hamming } = require_ham();
-  const path = dbPath || resolve(process.env.DATA_DIR || './data', 'sift.db');
-  const db = new DatabaseSync(path);
+export async function dedupeCorpus(opts: { dbPath?: string; dryRun?: boolean; batch?: number } = {}) {
+  const path = opts.dbPath || resolve(process.env.DATA_DIR || './data', 'sift.db');
+  const db = new DatabaseSync(path, opts.dryRun ? { readOnly: true } : {});
+  db.exec('PRAGMA busy_timeout = 30000; PRAGMA foreign_keys = ON;');
 
-  const rows = db
-    .prepare('SELECT id, fingerprint, simhash, title, location, quality, description FROM jobs ORDER BY fingerprint, quality DESC')
+  const merges = new Map<number, number>();
+  const final = (id: number) => {
+    while (merges.has(id)) id = merges.get(id)!;
+    return id;
+  };
+
+  // 1. Same company and title on different boards.
+  const groups = db
+    .prepare('SELECT company_norm, lower(title) AS t FROM jobs GROUP BY company_norm, lower(title) HAVING COUNT(DISTINCT source) > 1')
     .all() as any[];
+  const members = db.prepare(
+    'SELECT id, title, location, simhash, source, quality, posted_at, first_seen_at FROM jobs WHERE company_norm = ? AND lower(title) = ?'
+  );
+  for (const group of groups) {
+    const rows = members.all(group.company_norm, group.t) as any[];
+    // The employer's own board first, then the fuller copy.
+    rows.sort((x, y) => Number(ATS_IDS.has(y.source)) - Number(ATS_IDS.has(x.source)) || y.quality - x.quality || x.id - y.id);
+    const kept: any[] = [];
+    for (const row of rows) {
+      const target = kept.find((k) => !k.taken.has(row.source) && sameRole(k, row));
+      if (!target) {
+        kept.push({ ...row, taken: new Set([row.source]) });
+        continue;
+      }
+      // One posting per board folds into a survivor: two on one board are two jobs.
+      target.taken.add(row.source);
+      merges.set(Number(row.id), Number(target.id));
+    }
+  }
+  const byRole = merges.size;
 
-  const groups = new Map<string, any[]>();
-  for (const r of rows) {
-    const list = groups.get(r.fingerprint) || [];
-    list.push(r);
-    groups.set(r.fingerprint, list);
+  // 2. An apply link that is another board's posting.
+  const links = db
+    .prepare(
+      `SELECT a.id AS loser, a.title AS from_title, b.id AS winner, b.title AS to_title
+         FROM jobs a JOIN job_sources s ON s.url = a.apply_url JOIN jobs b ON b.id = s.job_id
+        WHERE a.apply_url <> a.canonical_url AND b.id <> a.id AND s.provider <> a.source`
+    )
+    .all() as any[];
+  for (const link of links) {
+    const loser = Number(link.loser);
+    const winner = final(Number(link.winner));
+    if (merges.has(loser) || winner === loser || !titlesAgree(link.from_title, link.to_title)) continue;
+    merges.set(loser, winner);
   }
 
-  const moveSources = db.prepare('INSERT OR IGNORE INTO job_sources (job_id, provider, external_id, url, seen_at) SELECT ?, provider, external_id, url, seen_at FROM job_sources WHERE job_id = ?');
-  const moveUserJobs = db.prepare('INSERT OR IGNORE INTO user_jobs (user_id, job_id, state, score, score_json, note, updated_at) SELECT user_id, ?, state, score, score_json, note, updated_at FROM user_jobs WHERE job_id = ?');
-  const dropSources = db.prepare('DELETE FROM job_sources WHERE job_id = ?');
-  const dropUserJobs = db.prepare('DELETE FROM user_jobs WHERE job_id = ?');
-  const dropJob = db.prepare('DELETE FROM jobs WHERE id = ?');
+  const result = { groups: groups.length, byRole, byLink: merges.size - byRole, merged: merges.size };
+  if (opts.dryRun) {
+    db.close();
+    return result;
+  }
 
-  let merged = 0;
-  db.exec('BEGIN');
-  try {
-    for (const list of groups.values()) {
-      if (list.length < 2) continue;
-      const kept: any[] = [];
-      for (const cand of list) {
-        // Two listing-only rows with the same company, title and place are the
-        // same posting seen twice — there is no body to tell them apart.
-        const target = kept.find((k) => {
-          if (k.simhash && cand.simhash)
-            return hamming(k.simhash, cand.simhash) <= 4 && titleOverlap(k.title, cand.title) >= 0.6;
-          if (!k.simhash && !cand.simhash)
-            return (
-              titleOverlap(k.title, cand.title) >= 0.9 &&
-              String(k.location || '').toLowerCase() === String(cand.location || '').toLowerCase()
-            );
-          return false;
-        });
-        if (!target) {
-          kept.push(cand);
-          continue;
-        }
-        moveSources.run(target.id, cand.id);
-        moveUserJobs.run(target.id, cand.id);
-        dropSources.run(cand.id);
-        dropUserJobs.run(cand.id);
-        dropJob.run(cand.id);
-        merged++;
+  const has = (table: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+  const carry = ['kits', 'application_documents', 'application_activity', 'events'].filter(has);
+  const statements = [
+    'INSERT OR IGNORE INTO job_sources (job_id, provider, external_id, url, seen_at) SELECT :to, provider, external_id, url, seen_at FROM job_sources WHERE job_id = :from',
+    // What a person did with the copy outranks a row the ranker merely scored.
+    "DELETE FROM user_jobs WHERE job_id = :to AND state = 'new' AND user_id IN (SELECT user_id FROM user_jobs WHERE job_id = :from AND state <> 'new')",
+    'UPDATE OR IGNORE user_jobs SET job_id = :to WHERE job_id = :from',
+    ...carry.map((table) => `UPDATE OR IGNORE ${table} SET job_id = :to WHERE job_id = :from`),
+    // The role is as old as the first time anyone listed it.
+    `UPDATE jobs SET posted_at = (SELECT MIN(posted_at) FROM jobs WHERE id IN (:to, :from)),
+                     first_seen_at = (SELECT MIN(first_seen_at) FROM jobs WHERE id IN (:to, :from)),
+                     salary_min = COALESCE(salary_min, (SELECT salary_min FROM jobs WHERE id = :from)),
+                     salary_max = COALESCE(salary_max, (SELECT salary_max FROM jobs WHERE id = :from)),
+                     currency = COALESCE(currency, (SELECT currency FROM jobs WHERE id = :from))
+      WHERE id = :to`,
+    'INSERT OR REPLACE INTO job_merges (old_id, job_id) VALUES (:from, :to)',
+    'UPDATE job_merges SET job_id = :to WHERE job_id = :from',
+    'DELETE FROM jobs WHERE id = :from',
+  ].map((sql) => ({ run: db.prepare(sql), named: { to: /:to\b/.test(sql), from: /:from\b/.test(sql) } }));
+
+  const pairs = [...merges.keys()].map((from) => [from, final(from)] as const);
+  const batch = opts.batch || 25;
+  for (let at = 0; at < pairs.length; at += batch) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const [from, to] of pairs.slice(at, at + batch)) {
+        for (const s of statements) s.run.run({ ...(s.named.to ? { to } : {}), ...(s.named.from ? { from } : {}) });
       }
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
     }
-    db.exec('COMMIT');
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
+    await new Promise((done) => setTimeout(done, 40));
   }
   db.close();
-  return { merged, scanned: rows.length };
-}
-
-function titleOverlap(a: string, b: string): number {
-  const norm = (s: string) =>
-    new Set(
-      s
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}+#.\s]/gu, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2)
-    );
-  const A = norm(a);
-  const B = norm(b);
-  if (!A.size || !B.size) return 0;
-  let inter = 0;
-  for (const w of A) if (B.has(w)) inter++;
-  return inter / (A.size + B.size - inter);
-}
-
-function require_ham() {
-  // Imported lazily to keep the module's top-level imports minimal.
-  return { hamming: hammingLocal };
-}
-
-function hammingLocal(a: string, b: string): number {
-  if (!a || !b || a.length !== b.length) return 64;
-  let d = 0;
-  for (let i = 0; i < a.length; i++) {
-    let x = parseInt(a[i], 16) ^ parseInt(b[i], 16);
-    while (x) { d += x & 1; x >>= 1; }
-  }
-  return d;
+  return result;
 }

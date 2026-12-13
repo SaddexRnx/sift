@@ -28,7 +28,8 @@ import {
   qualityScore,
 } from './core/normalize.ts';
 import { upsertMany } from './core/upsert.ts';
-import { getDb } from './db.ts';
+import { getDb, DB_PATH } from './db.ts';
+import { dedupeCorpus } from './core/repair.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
 import { stockholmTime } from './providers/aggregators.ts';
 import { greenhouse, greenhousePay } from './providers/ats.ts';
@@ -1240,4 +1241,58 @@ test('Greenhouse pay is read in whole units, for the posting country', () => {
 test('a role already answered is not dealt again under another id', () => {
   const state = recordSwipe(EMPTY_DECK, card(1), 'passed');
   assert.deepEqual(deal([card(2), card(3, { title: 'Data Engineer' })], state, state.swipes, 5).map((c) => c.id), [3]);
+});
+
+// ── never the same job twice ────────────────────────────────────────────────
+
+const rand = () => Math.random().toString(36).slice(2);
+const listing = (source: string, company: string, patch: Record<string, unknown> = {}) => ({
+  provider: source, externalId: rand(), title: 'Platform Engineer', company, location: 'Berlin, Germany',
+  url: `https://${source}.test/${rand()}`, description: '', postedAt: '2026-12-10T00:00:00Z', ...patch,
+});
+const rowsOf = (company: string) =>
+  getDb().prepare('SELECT id, source, posted_at FROM jobs WHERE company = ? ORDER BY id').all(company) as any[];
+
+test('a remote listing on a second board folds into the city posting; one board never merges its own', () => {
+  const company = 'Fold ' + rand();
+  upsertMany([listing('greenhouse', company)], 'greenhouse');
+  upsertMany([listing('remotive', company, { location: 'Remote', postedAt: '2026-12-08T00:00:00Z' })], 'remotive');
+  assert.equal(rowsOf(company).length, 1);
+  assert.equal(rowsOf(company)[0].posted_at, '2026-12-08T00:00:00.000Z');
+
+  const other = 'Keep ' + rand();
+  upsertMany([listing('greenhouse', other), listing('greenhouse', other, { location: 'Remote' })], 'greenhouse');
+  assert.equal(rowsOf(other).length, 2);
+});
+
+test('an apply link to the employer posting merges, whichever arrives first', () => {
+  for (const aggregatorFirst of [false, true]) {
+    const company = 'Link ' + rand();
+    const direct = listing('greenhouse', company);
+    // A different company name and city: only the link can tell them apart.
+    const copy = listing('arbeitnow', company + ' Talent Partners', { location: 'Hamburg', applyUrl: direct.url });
+    const order = aggregatorFirst ? [copy, direct] : [direct, copy];
+    for (const item of order) upsertMany([item], item.provider);
+    const ids = getDb().prepare('SELECT DISTINCT job_id FROM job_sources WHERE url IN (?, ?)').all(direct.url, copy.url);
+    assert.equal(ids.length, 1, aggregatorFirst ? 'aggregator first' : 'employer first');
+  }
+});
+
+test('the clean-up keeps the employer copy, the earliest date, and the old id', async () => {
+  const db = getDb();
+  const company = 'Clean ' + rand();
+  const add = (source: string, location: string, posted: string) =>
+    Number(db.prepare(
+      `INSERT INTO jobs (identity, fingerprint, title, company, company_norm, location, remote, description, posted_at,
+                         first_seen_at, last_seen_at, canonical_url, apply_url, source, quality)
+       VALUES (?,?,'Cook',?,?,?,0,'',?,?,?,?,?,?,50)`
+    ).run(rand(), rand(), company, company.toLowerCase(), location, posted, posted, posted, 'https://x.test/' + rand(), 'https://x.test/' + rand(), source).lastInsertRowid);
+  const copy = add('remotive', 'Remote', '2026-11-20T00:00:00.000Z');
+  const direct = add('greenhouse', 'Berlin', '2026-12-01T00:00:00.000Z');
+  const dry = await dedupeCorpus({ dbPath: DB_PATH, dryRun: true });
+  assert.ok(dry.merged >= 1);
+  assert.equal(rowsOf(company).length, 2);
+  await dedupeCorpus({ dbPath: DB_PATH });
+  assert.deepEqual(rowsOf(company).map((r) => [r.id, r.posted_at]), [[direct, '2026-11-20T00:00:00.000Z']]);
+  assert.equal((db.prepare('SELECT job_id FROM job_merges WHERE old_id = ?').get(copy) as any).job_id, direct);
 });
