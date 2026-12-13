@@ -1063,3 +1063,8 @@ html.deck-open { font-size: 100%; white-space: normal; }
   .deck-page .deck-main[data-filters='open'] .deck-filter { justify-content: space-between; }
   .deck-page .deck-main[data-filters='open'] .deck-filter-check { justify-content: flex-start; }
 }
+
+/* A tall phone leaves room to spare: sit the reading in the middle of it. */
+@media (max-width: 760px) and (min-height: 721px) {
+  .deck-page .deck-lead { margin-top: auto; }
+}

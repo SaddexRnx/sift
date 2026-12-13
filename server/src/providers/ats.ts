@@ -6,7 +6,7 @@
  * codebase knows what a Greenhouse response looks like.
  */
 import { fetchJson, fetchJsonPost, fetchText, parseFeed, mapLimit } from '../core/fetch.ts';
-import { clean, countryFromLocation, decodeEntities, stripHtml, parseDate } from '../core/normalize.ts';
+import { clean, countryFromLocation, decodeEntities, stripHtml, parseDate, yearlyPay } from '../core/normalize.ts';
 import type { Provider, ProviderCtx, Company } from './types.ts';
 
 function companyName(c: Company | undefined, fallback: string): string {
@@ -144,8 +144,7 @@ export const lever: Provider = {
       department: clean(j.categories?.team || '', 120),
       employmentType: j.categories?.commitment || null,
       remote: /remote/i.test(String(j.categories?.location || '')),
-      salaryMin: j.salaryRange?.min ?? null,
-      salaryMax: j.salaryRange?.max ?? null,
+      ...yearlyPay(j.salaryRange?.min, j.salaryRange?.max, j.salaryRange?.interval),
       currency: j.salaryRange?.currency ?? null,
     }));
   },
@@ -284,8 +283,7 @@ export const recruitee: Provider = {
       department: clean(j.department || '', 120),
       employmentType: j.employment_type_code || null,
       remote: j.remote === true,
-      salaryMin: j.salary?.min ?? null,
-      salaryMax: j.salary?.max ?? null,
+      ...yearlyPay(j.salary?.min, j.salary?.max, j.salary?.period),
       currency: j.salary?.currency ?? null,
     }));
   },

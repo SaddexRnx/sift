@@ -32,6 +32,7 @@ import { getDb, DB_PATH } from './db.ts';
 import { dedupeCorpus } from './core/repair.ts';
 import { devItJob } from './providers/openfeeds.ts';
 import { openBoards } from './providers/directory.ts';
+import { yearlyPay } from './core/normalize.ts';
 import { scoreJob, profileReady } from './core/rules.ts';
 import { stockholmTime } from './providers/aggregators.ts';
 import { greenhouse, greenhousePay } from './providers/ats.ts';
@@ -1239,6 +1240,13 @@ test('Greenhouse pay is read in whole units, for the posting country', () => {
   assert.deepEqual(greenhousePay(ranges, 'Remote, United Kingdom'), { salaryMin: 60000, salaryMax: 90000, currency: 'GBP', payStated: true });
   assert.equal(greenhousePay(ranges, 'Austin, TX').salaryMin, 115200);
   assert.deepEqual(greenhousePay([{ min_cents: 2500, max_cents: 3500, currency_type: 'USD' }], 'Austin, TX'), {});
+});
+
+test('monthly and hourly pay is stored as a yearly figure', () => {
+  assert.deepEqual(yearlyPay('3800', '5800', 'month'), { salaryMin: 45600, salaryMax: 69600, payStated: true });
+  assert.equal(yearlyPay(null, '18.50', 'hour').salaryMax, 38480);
+  assert.equal(yearlyPay(88000, 150000, 'per-year-salary').salaryMax, 150000);
+  assert.deepEqual(yearlyPay(null, null, 'month'), { salaryMin: null, salaryMax: null, payStated: false });
 });
 
 test('a role already answered is not dealt again under another id', () => {

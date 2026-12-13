@@ -143,6 +143,19 @@ export function canonicalUrl(input: string): string {
 }
 
 /**
+ * A source's pay as a yearly figure, using the period the source names. An
+ * unnamed period is left as written.
+ */
+export function yearlyPay(min: unknown, max: unknown, period: unknown) {
+  const p = String(period || '').toLowerCase();
+  const factor = p.includes('hour') ? 2080 : p.includes('day') ? 220 : p.includes('week') ? 52 : p.includes('month') ? 12 : 1;
+  const one = (v: unknown) => (Number(v) > 0 ? Math.round(Number(v) * factor) : null);
+  const salaryMin = one(min);
+  const salaryMax = one(max);
+  return { salaryMin, salaryMax, payStated: !!(salaryMin || salaryMax) };
+}
+
+/**
  * Whether two places can be the same opening: one board says the city, another
  * only "Remote" or nothing at all.
  */
