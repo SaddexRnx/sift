@@ -12,7 +12,9 @@
  * sweep finishes — and kept as one JSON row. Every page reads that row. The
  * figures can be a few hours old; they only move when a sweep brings postings.
  */
-import { getDb, setting, setSetting } from '../db.ts';
+import type { DatabaseSync } from 'node:sqlite';
+import { getDb, setting, setSetting, withBusyRetry } from '../db.ts';
+import { readSnapshot } from './reads.ts';
 
 export interface IndexSnapshot {
   at: string;
@@ -36,8 +38,7 @@ export interface IndexSnapshot {
 const KEY = 'index_snapshot';
 let current: IndexSnapshot | null = null;
 
-function compute(): IndexSnapshot {
-  const db = getDb();
+export function computeSnapshot(db: DatabaseSync): IndexSnapshot {
   const n = (sql: string, ...params: any[]) => Number((db.prepare(sql).get(...params) as any)?.n || 0);
   const dayAgo = new Date(Date.now() - 864e5).toISOString();
   const threeDaysAgo = new Date(Date.now() - 3 * 864e5).toISOString();
@@ -91,7 +92,8 @@ export function snapshot(): IndexSnapshot {
       /* fall through to a fresh count */
     }
   }
-  current = compute();
+  // Only a database that has never stored one gets here: a fresh install.
+  current = computeSnapshot(getDb());
   try {
     setSetting(KEY, JSON.stringify(current));
   } catch {
@@ -100,20 +102,22 @@ export function snapshot(): IndexSnapshot {
   return current;
 }
 
-/** Recompute and persist. Called at boot and when a sweep finishes. */
-export function refreshSnapshot(): IndexSnapshot {
-  current = compute();
-  setSetting(KEY, JSON.stringify(current));
-  return current;
+const listeners: Array<() => void> = [];
+/** Run something whenever the numbers have just been recomputed. */
+export function onSnapshot(listener: () => void): void {
+  listeners.push(listener);
+}
+
+/** Recompute off the serving thread and persist. Called at boot and after a sweep. */
+export async function refreshSnapshot(): Promise<IndexSnapshot> {
+  const next = await readSnapshot<IndexSnapshot>();
+  current = next;
+  await withBusyRetry(() => setSetting(KEY, JSON.stringify(next)));
+  for (const listener of listeners) listener();
+  return next;
 }
 
 /** Fire and forget, so the caller (the scheduler) does not wait on a disk scan. */
 export function scheduleSnapshot(): void {
-  setImmediate(() => {
-    try {
-      refreshSnapshot();
-    } catch (err) {
-      console.error('snapshot refresh failed:', err);
-    }
-  });
+  refreshSnapshot().catch((err) => console.error('snapshot refresh failed:', err));
 }

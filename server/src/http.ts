@@ -192,7 +192,7 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
         if (p.startsWith(':')) params[p.slice(1)] = safeDecode(segs[i]) ?? (malformed = true, '');
         else if (p !== segs[i]) { ok = false; break; }
       }
-      if (ok) return { handler: r.handler, params, malformed };
+      if (ok) return { handler: r.handler, params, malformed, route: '/' + r.parts.join('/') };
     }
     return null;
   }
@@ -280,6 +280,7 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
       if (req.method !== 'GET' && req.headers['sec-fetch-site'] === 'cross-site') {
         return json(res, 403, { error: 'Cross-site request refused', code: 'csrf' });
       }
+      const handled = Date.now();
       try {
         const out = await hit.handler(ctx);
         if (res.writableEnded) return;
@@ -293,6 +294,9 @@ export function createRouter(opts: { staticDir?: string; maxBody?: number } = {}
           json(res, status, { error: err.message || 'Server error', code: err.code || 'error', ...(err.extra || {}) });
         return;
       } finally {
+        // The pattern, not the address: searches and ids stay out of the journal.
+        const took = Date.now() - handled;
+        if (took >= 1000) console.log(`[slow-request] ${req.method} ${hit.route} ${took}ms`);
         if (process.env.LOG_REQUESTS)
           console.log(`${req.method} ${pathname} ${res.statusCode} ${Date.now() - started}ms`);
       }

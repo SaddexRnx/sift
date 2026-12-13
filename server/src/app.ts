@@ -24,7 +24,8 @@ import { detectAts, ALL_PROVIDERS } from './providers/index.ts';
 import { readDataset } from './providers/dataset.ts';
 import { enrichIfThin } from './providers/detail.ts';
 import { upsertMany } from './core/upsert.ts';
-import { snapshot } from './core/snapshot.ts';
+import { snapshot, onSnapshot } from './core/snapshot.ts';
+import { readAll, readGet } from './core/reads.ts';
 import { llmConfig, llmEnabled, deepScore, draftLetter, draftCvSummary, draftApplicationEmailAi, providerLabel, publicProviders, saveProviders, testModel } from './core/llm.ts';
 import { draftLocalLetter } from './core/tailor.ts';
 import { appendApplicationActivity, applicationStats, createTailoredCvSnapshot, getApplicationActivity, getPacketVersions, isoDate, savePacketVersion, updatePacketStatus } from './core/application.ts';
@@ -71,8 +72,10 @@ router.get('/api/health', () => ({ ok: true, now: nowIso() }));
 router.get('/api/bootstrap', (ctx) => {
   const db = getDb();
   const users = (db.prepare('SELECT COUNT(*) AS n FROM users').get() as any).n as number;
-  const jobs = (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
-  const sources = (db.prepare('SELECT COUNT(DISTINCT source) AS n FROM jobs').get() as any).n as number;
+  const summary = snapshot();
+  // An index that was empty when last counted is filling now, and counting it is cheap.
+  const jobs = summary.jobs || (db.prepare('SELECT COUNT(*) AS n FROM jobs').get() as any).n as number;
+  const sources = summary.sourceCount;
   return {
     needsSetup: users === 0,
     registration: registrationMode(),
@@ -360,11 +363,11 @@ const HIDDEN_STATES = ['dismissed'];
 // user_jobs.
 
 // The public reading room asks the same aggregate questions on every visit.
-// Cache the expensive global counts for a few seconds so a landing-page poll or
-// a page of 24 rows does not rescan the whole index four times. A sweep is the
-// only writer, and a fifteen-second lag is well inside the live counter's
-// thirty-second refresh.
+// Cache the answers: a sweep is the only writer, and the cache is emptied when
+// its new numbers are in. The queries themselves run on the reader threads.
 const PUBLIC_CACHE_TTL = 15_000;
+const PUBLIC_LIST_TTL = 10 * 60_000;
+const PUBLIC_CACHE_MAX = 500;
 const publicCache = new Map<string, { at: number; value: any }>();
 
 // Set SIFT_TRACE=1 to print per-step timings for the heaviest reads.
@@ -430,15 +433,30 @@ function repairMojibake(text: string): string {
   });
 }
 
-function publicCached<T>(key: string, load: () => T): T {
+function publicCached<T>(key: string, load: () => T, ttl = PUBLIC_CACHE_TTL): T {
   const hit = publicCache.get(key);
-  if (hit && Date.now() - hit.at < PUBLIC_CACHE_TTL) return hit.value as T;
+  if (hit && Date.now() - hit.at < ttl) return hit.value as T;
+  // A promise is kept as it is, so two readers asking at once share one query.
   const value = load();
+  publicCache.delete(key);
+  if (publicCache.size >= PUBLIC_CACHE_MAX) publicCache.delete(publicCache.keys().next().value as string);
   publicCache.set(key, { at: Date.now(), value });
+  if (value instanceof Promise) value.catch(() => publicCache.delete(key));
   return value;
 }
 
-function publicAggregate(_db?: any) {
+// New numbers mean new postings: forget the old answers, then ask the common
+// questions once so that the first visitor does not wait on a cold disk.
+onSnapshot(() => {
+  publicCache.clear();
+  Promise.all([
+    publicJobs(new URLSearchParams()),
+    publicJobs(new URLSearchParams('remote=1')),
+    publicOpenings(new URLSearchParams()),
+  ]).catch((err) => console.error('cache warm-up failed:', err));
+});
+
+function publicAggregate() {
   const s = snapshot();
   return { jobs: s.jobs, open: s.open, companies: s.companies, sources: s.sources, facets: s.facets };
 }
@@ -450,8 +468,14 @@ router.get('/api/public/stats', () => {
   return { ...counts, lastScan: setting('last_scan_at'), generatedAt: nowIso() };
 });
 
-router.get('/api/public/jobs', (ctx) => {
-  const db = getDb();
+router.get('/api/public/jobs', (ctx) => publicJobs(ctx.query));
+
+function publicJobs(query: URLSearchParams) {
+  return publicCached(`jobs:${query}`, () => loadPublicJobs(query), PUBLIC_LIST_TTL);
+}
+
+async function loadPublicJobs(query: URLSearchParams) {
+  const ctx = { query };
   const q = str(ctx.query.get('q'), 200).trim();
   const remote = ctx.query.get('remote');
   const seniority = str(ctx.query.get('seniority'), 30).toLowerCase();
@@ -475,8 +499,12 @@ router.get('/api/public/jobs', (ctx) => {
       params.push(terms);
     }
   }
-  if (remote === '1') where.push('j.remote = 1');
-  else if (remote === '0') where.push('j.remote = 0');
+  // Newest first walks the date index. The leading + stops SQLite from taking the
+  // index on remote instead, which reads every such posting and then sorts them
+  // (thirty seconds on a cold disk against a few milliseconds).
+  const column = sort === 'salary' || sort === 'company' ? 'j.remote' : '+j.remote';
+  if (remote === '1') where.push(`${column} = 1`);
+  else if (remote === '0') where.push(`${column} = 0`);
   if ((SENIORITIES as readonly string[]).includes(seniority)) {
     where.push('j.seniority = ?');
     params.push(seniority);
@@ -500,22 +528,24 @@ router.get('/api/public/jobs', (ctx) => {
       ? 'j.company COLLATE NOCASE ASC, COALESCE(j.posted_at, j.first_seen_at) DESC'
       : 'COALESCE(j.posted_at, j.first_seen_at) DESC, j.id DESC';
   const whereSql = `WHERE ${where.join(' AND ')}`;
-  const rows = db.prepare(
+  const rows = await readAll(
     `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.employment_type,
             j.seniority, j.salary_min, j.salary_max, j.currency, j.posted_at, j.first_seen_at,
             j.canonical_url, j.apply_url, j.source, j.department, j.liveness
        FROM jobs j ${whereSql}
-      ORDER BY ${order} LIMIT ? OFFSET ?`
-  ).all(...params, limit, offset) as any[];
+      ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ...params, limit, offset
+  );
   // The landing page asks for three rows and never reads the facet blocks.
   // Let it skip the global aggregate so the reading room opens immediately.
   const includeFacets = ctx.query.get('facets') !== '0';
-  const aggregate = includeFacets ? publicAggregate(db) : null;
-  const total = !includeFacets
-    ? (db.prepare(`SELECT COUNT(*) AS n FROM jobs j ${whereSql}`).get(...params) as any).n as number
-    : where.length === 1
-      ? aggregate!.open
-      : (db.prepare(`SELECT COUNT(*) AS n FROM jobs j ${whereSql}`).get(...params) as any).n as number;
+  const aggregate = includeFacets ? publicAggregate() : null;
+  // The two totals nearly every visitor asks for are already counted.
+  const total = where.length === 1
+    ? snapshot().open
+    : where.length === 2 && remote === '1'
+      ? snapshot().facets.remote
+      : (await readGet<{ n: number }>(`SELECT COUNT(*) AS n FROM jobs j ${whereSql}`, ...params))!.n;
   return {
     jobs: rows,
     total,
@@ -524,7 +554,7 @@ router.get('/api/public/jobs', (ctx) => {
     hasMore: offset + rows.length < total,
     generatedAt: nowIso(),
   };
-});
+}
 
 router.get('/api/public/jobs/:id', (ctx) => {
   const id = Number(ctx.params.id);
@@ -576,7 +606,7 @@ let opportunityCountCache: { at: number; counts: Record<string, number> } | null
  * volunteering are already postings, so they are read from jobs and keep their
  * score and detail page; scholarships live in their own table and link out.
  */
-router.get('/api/opportunities', (ctx) => {
+router.get('/api/opportunities', async (ctx) => {
   requireUser(ctx);
   const db = getDb();
   const rawKind = str(ctx.query.get('kind') || 'internship', 20);
@@ -587,15 +617,16 @@ router.get('/api/opportunities', (ctx) => {
   const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 48;
   const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
 
-  if (!opportunityCountCache || Date.now() - opportunityCountCache.at > 60_000) {
-    const count = (sql: string) => Number((db.prepare(sql).get() as any)?.c || 0);
+  if (!opportunityCountCache || Date.now() - opportunityCountCache.at > PUBLIC_LIST_TTL) {
+    // These read every posting, so they run on a reader thread.
+    const count = async (sql: string) => Number((await readGet<{ c: number }>(sql))?.c || 0);
     opportunityCountCache = {
       at: Date.now(),
       counts: {
-        scholarship: count("SELECT COUNT(*) AS c FROM opportunities WHERE kind = 'scholarship'"),
-        internship: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'internship'"),
-        volunteer: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'volunteer'"),
-        training: count(`SELECT COUNT(*) AS c FROM jobs j WHERE ${TRAINING_TITLE} AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer')`),
+        scholarship: await count("SELECT COUNT(*) AS c FROM opportunities WHERE kind = 'scholarship'"),
+        internship: await count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'internship'"),
+        volunteer: await count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'volunteer'"),
+        training: await count(`SELECT COUNT(*) AS c FROM jobs j WHERE ${TRAINING_TITLE} AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer')`),
       },
     };
   }
@@ -648,16 +679,12 @@ router.get('/api/opportunities', (ctx) => {
   const search = q ? ' AND (lower(j.title) LIKE ? OR lower(j.company) LIKE ?)' : '';
   const params: any[] = q ? [`%${q}%`, `%${q}%`] : [];
   const where = `WHERE ${filter}${search}`;
-  const total = Number((db.prepare(`SELECT COUNT(*) AS c FROM jobs j ${where}`).get(...params) as any)?.c || 0);
-  const rows = db
-    .prepare(
-      `SELECT j.id, j.title, j.company, j.location, j.canonical_url, j.apply_url, j.source,
+  const total = Number((await readGet<{ c: number }>(`SELECT COUNT(*) AS c FROM jobs j ${where}`, ...params))?.c || 0);
+  const rows = await readAll(`SELECT j.id, j.title, j.company, j.location, j.canonical_url, j.apply_url, j.source,
               j.posted_at, j.remote, j.employment_type
        FROM jobs j ${where}
        ORDER BY (j.posted_at IS NULL), j.posted_at DESC, j.id DESC
-       LIMIT ? OFFSET ?`,
-    )
-    .all(...params, limit, offset) as any[];
+       LIMIT ? OFFSET ?`, ...params, limit, offset);
   return {
     kind,
     total,
@@ -695,17 +722,15 @@ const SENTENCE_CHARS = 620;
  * by market, and postings too thin to summarize are a blank card with a title;
  * both are dropped before the reader ever sees them.
  */
-function publicDeckCards(ids: number[]): any[] {
+async function publicDeckCards(ids: number[]): Promise<any[]> {
   if (!ids.length) return [];
-  const db = getDb();
-  const rows = db
-    .prepare(
+  const rows = await readAll(
       `SELECT id, title, company, location, country, remote, seniority, salary_min, salary_max,
               currency, posted_at, first_seen_at, source, employment_type, department, liveness,
               substr(replace(replace(description, char(10), ' '), char(13), ' '), 1, ${SENTENCE_CHARS}) AS gist
-         FROM jobs WHERE id IN (${ids.map(() => '?').join(',')})`
-    )
-    .all(...ids) as any[];
+         FROM jobs WHERE id IN (${ids.map(() => '?').join(',')})`,
+      ...ids
+    );
   const byId = new Map(rows.map((row) => [Number(row.id), row]));
   return ids.map((id) => byId.get(id)).filter(Boolean);
 }
@@ -721,21 +746,21 @@ function publicOpeningWhere(kind: string, q: string) {
 }
 
 /** One full scan over the sample, reused for fifteen seconds across views. */
-function publicOpeningCounts(db: any): Record<string, number> {
-  const cached = publicCached<Record<string, number>>('openings:counts', () => {
-    const count = (sql: string) =>
-      Number((db.prepare(sql).get() as any)?.c || 0);
+function publicOpeningCounts(): Promise<Record<string, number>> {
+  return publicCached('openings:counts', async () => {
+    const count = async (sql: string) => Number((await readGet<{ c: number }>(sql))?.c || 0);
     return {
-      internship: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'internship' AND liveness <> 'gone'"),
-      training: count(`SELECT COUNT(*) AS c FROM jobs j WHERE (${TRAINING_TITLE}) AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer') AND j.liveness <> 'gone'`),
-      volunteer: count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'volunteer' AND liveness <> 'gone'"),
+      internship: await count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'internship' AND liveness <> 'gone'"),
+      training: await count(`SELECT COUNT(*) AS c FROM jobs j WHERE (${TRAINING_TITLE}) AND COALESCE(j.employment_type, '') NOT IN ('internship', 'volunteer') AND j.liveness <> 'gone'`),
+      volunteer: await count("SELECT COUNT(*) AS c FROM jobs WHERE employment_type = 'volunteer' AND liveness <> 'gone'"),
     };
-  });
-  return cached;
+  }, PUBLIC_LIST_TTL);
 }
 
-router.get('/api/public/openings', (ctx) => {
-  const db = getDb();
+router.get('/api/public/openings', (ctx) => publicOpenings(ctx.query));
+
+function publicOpenings(query: URLSearchParams) {
+  const ctx = { query };
   const rawKind = str(ctx.query.get('kind') || 'internship', 20);
   const kind = ['internship', 'training', 'volunteer'].includes(rawKind) ? rawKind : 'internship';
   const q = str(ctx.query.get('q') || '', 120).trim().toLowerCase().replace(/[%_]/g, ' ');
@@ -743,28 +768,27 @@ router.get('/api/public/openings', (ctx) => {
   // hammer one sample of every posting, so they are reused across views.
   const limit = Math.min(50, Math.max(1, Math.floor(Number(ctx.query.get('limit') || 12)) || 12));
   const offset = Math.max(0, Math.floor(Number(ctx.query.get('offset') || 0)) || 0);
-  return publicCached(`openings:${kind}:${q}:${limit}:${offset}`, () => {
+  return publicCached(`openings:${kind}:${q}:${limit}:${offset}`, async () => {
     const { where, params } = publicOpeningWhere(kind, q);
-    const total = Number((db.prepare(`SELECT COUNT(*) AS c FROM jobs j ${where}`).get(...params) as any)?.c || 0);
-    const rows = db
-      .prepare(
-        `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.currency,
-                j.posted_at, j.first_seen_at, j.source
-         FROM jobs j ${where}
-         ORDER BY (j.posted_at IS NULL), j.posted_at DESC, j.id DESC
-         LIMIT ? OFFSET ?`,
-      )
-      .all(...params, limit, offset) as any[];
+    const total = Number((await readGet<{ c: number }>(`SELECT COUNT(*) AS c FROM jobs j ${where}`, ...params))?.c || 0);
+    const rows = await readAll(
+      `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.currency,
+              j.posted_at, j.first_seen_at, j.source
+       FROM jobs j ${where}
+       ORDER BY (j.posted_at IS NULL), j.posted_at DESC, j.id DESC
+       LIMIT ? OFFSET ?`,
+      ...params, limit, offset
+    );
     return {
       kind,
       total,
-      counts: publicOpeningCounts(db),
+      counts: await publicOpeningCounts(),
       items: rows,
       hasMore: offset + rows.length < total,
       generatedAt: nowIso(),
     };
-  });
-});
+  }, PUBLIC_LIST_TTL);
+}
 
 /**
  * One deal for the swipe deck: the freshest postings, plus a random sample, so
@@ -778,29 +802,26 @@ router.get('/api/public/deck', (ctx) => {
   const limit = Math.min(120, Math.max(1, Math.floor(Number(ctx.query.get('limit') || 60)) || 60));
   const page = Math.min(999, Math.max(0, Math.floor(Number(ctx.query.get('page') || 0)) || 0));
   const cacheKey = `deck:${limit}:${page}`;
-  return publicCached(cacheKey, () => {
-    const db = getDb();
+  return publicCached(cacheKey, async () => {
     /** A deal-sized window of eligible postings, starting somewhere random. */
     const sampleWindow = (size: number) =>
-      db
-        .prepare(
+      readAll<{ id: number }>(
           `SELECT id FROM jobs
             WHERE id >= ?
               AND liveness <> 'gone' AND country IS NOT NULL AND country <> ''
               AND length(COALESCE(description, '')) >= 200
             ORDER BY id
-            LIMIT ?`
-        )
-        .all(Math.floor(Math.random() * 1_000_000) + page * size, size) as Array<{ id: number }>;
-    const fresh = db
-      .prepare(
+            LIMIT ?`,
+          Math.floor(Math.random() * 1_000_000) + page * size, size
+        );
+    const fresh = await readAll<{ id: number }>(
         `SELECT id FROM jobs INDEXED BY jobs_new
           WHERE liveness <> 'gone' AND country IS NOT NULL AND country <> ''
             AND length(COALESCE(description, '')) >= 200
           ORDER BY COALESCE(posted_at, first_seen_at) DESC, id DESC
-          LIMIT ?`
-      )
-      .all(limit) as Array<{ id: number }>;
+          LIMIT ?`,
+      limit
+    );
     // A sample without a sort: ids are dense and few are deleted, so a random
     // start on the primary key walks into rows that are almost certainly there.
     // Ordering the whole index by a random hash reads every eligible row (three
@@ -818,14 +839,13 @@ router.get('/api/public/deck', (ctx) => {
       }
     };
     for (let attempt = 0; attempt < 3 && ids.length < limit; attempt += 1) {
-      take(sampleWindow(limit >> 1));
+      take(await sampleWindow(limit >> 1));
     }
     take(fresh);
     const summary = snapshot();
-    const total = Number((db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE liveness <> 'gone'").get() as any)?.n || summary.open);
     return {
-      cards: publicDeckCards(ids),
-      total,
+      cards: await publicDeckCards(ids),
+      total: summary.open,
       open: summary.open,
       generatedAt: nowIso(),
     };

@@ -8,6 +8,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 
 import {
@@ -1106,5 +1109,36 @@ test('a redirect is checked like the first address', async () => {
     await assert.rejects(() => safeFetch(`http://127.0.0.1:${port}/`, { allowPrivate: true }), BlockedAddressError);
   } finally {
     server.close();
+  }
+});
+
+// ── reader threads ──────────────────────────────────────────────────────────
+
+test('a slow read leaves the serving thread free, and two readers do not queue', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sift-reads-'));
+  const file = join(dir, 'sift.db');
+  new DatabaseSync(file).exec('PRAGMA journal_mode = WAL; CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (7)');
+  // A reader thread copies the environment when it starts.
+  const before = process.env.DB_PATH;
+  process.env.DB_PATH = file;
+  try {
+    const { readAll, readGet } = await import('./core/reads.ts');
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 10);
+    let slowDone = false;
+    const slow = readGet<{ n: number }>(
+      'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000000) SELECT COUNT(*) AS n FROM c'
+    ).then((row) => ((slowDone = true), row));
+    const quick = await readAll<{ n: number }>('SELECT n FROM t');
+    assert.equal(quick[0].n, 7);
+    assert.equal(slowDone, false, 'the quick read waited for the slow one');
+    assert.equal((await slow)?.n, 3000000);
+    clearInterval(timer);
+    assert.ok(ticks > 3, `the main thread only ticked ${ticks} times`);
+    await assert.rejects(() => readAll('SELECT x FROM missing_table'), /no such table/);
+    await assert.rejects(() => readAll('DELETE FROM t'), /readonly/);
+  } finally {
+    if (before === undefined) delete process.env.DB_PATH;
+    else process.env.DB_PATH = before;
   }
 });

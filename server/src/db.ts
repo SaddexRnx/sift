@@ -11,7 +11,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const DATA_DIR = resolve(process.env.DATA_DIR || './data');
-const DB_PATH = process.env.DB_PATH || resolve(DATA_DIR, 'sift.db');
+export const DB_PATH = process.env.DB_PATH || resolve(DATA_DIR, 'sift.db');
 
 let db: DatabaseSync | null = null;
 
@@ -531,7 +531,9 @@ export async function prune(days = 45, cap = 2000): Promise<number> {
       LIMIT ?`
   );
   const del = db.prepare('DELETE FROM jobs WHERE id = ?');
-  const batch = 150;
+  // Each batch is one synchronous transaction, full-text entries included, so it
+  // is kept small and pages are let through between two of them.
+  const batch = 25;
   const budget = Date.now() + 8_000;
   let removed = 0;
   while (removed < cap && Date.now() < budget) {
@@ -545,7 +547,7 @@ export async function prune(days = 45, cap = 2000): Promise<number> {
       db.exec('ROLLBACK');
       throw e;
     }
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    await new Promise<void>((resolve) => setTimeout(resolve, 15));
   }
   return removed;
 }
