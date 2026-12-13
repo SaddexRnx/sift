@@ -2,7 +2,8 @@
  * The API. One file, because a router split into twelve files hides the shape
  * of the thing. Sections are marked; each handler is small on purpose.
  */
-import { createRouter, HttpError, bad, notFound, randomToken, setCookie, parseCookies } from './http.ts';
+import { createRouter, HttpError, bad, notFound, forbidden, randomToken, setCookie, parseCookies } from './http.ts';
+import type { Ctx } from './http.ts';
 import { getDb, nowIso, setting, setSetting, withBusyRetry } from './db.ts';
 import { KEEP_DAYS, DailyEstimate, classifyPath, cleanRoute, csvCell, groupRoute, looksLikeAPageView, utcDay } from './core/analytics.ts';
 import {
@@ -96,10 +97,11 @@ router.post('/api/auth/register', (ctx) => {
     const user = createUser(email, str(ctx.body.password, 200), str(ctx.body.name, 80), 'member');
     if (ctx.body.ui_lang === 'fr' || ctx.body.ui_lang === 'en') saveProfile(user.id, { ui_lang: ctx.body.ui_lang });
     markInvite(code, user.id);
-    createSession(user.id, ctx.ip, String(ctx.headers?.['user-agent'] || ''), ctx.res);
+    createSession(user.id, ctx.ip, String(ctx.req.headers['user-agent'] || ''), ctx.res);
     return { user: publicUser(user) };
   }
-  const role = isFirst || !anyHumanAdmin() ? 'admin' : 'member';
+  // Only the very first account takes the keys. Everyone after it is a member.
+  const role = isFirst ? 'admin' : 'member';
   const user = createUser(email, str(ctx.body.password, 200), str(ctx.body.name, 80), role);
   if (ctx.body.ui_lang === 'fr' || ctx.body.ui_lang === 'en') saveProfile(user.id, { ui_lang: ctx.body.ui_lang });
   createSession(user.id, ctx.ip, String(ctx.req.headers['user-agent'] || ''), ctx.res);
@@ -107,30 +109,25 @@ router.post('/api/auth/register', (ctx) => {
 });
 
 /**
- * True when nobody has ever opened an admin account on this instance.
- *
- * The seed admin from .env exists so the instance is usable on day one; if it
- * was never signed into, the person registering is the real owner and gets the
- * keys to Sources and the model config.
+ * Claiming is only for an instance that has no admin account at all. "Never
+ * signed in" is not the same thing: the first person to register has not.
  */
-function anyHumanAdmin(): boolean {
-  const row = getDb()
-    .prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND last_seen_at IS NOT NULL")
-    .get() as any;
+function hasAdmin(): boolean {
+  const row = getDb().prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as any;
   return Number(row?.n || 0) > 0;
 }
 
 router.post('/api/admin/claim', (ctx) => {
   const u = requireUser(ctx);
   if (u.role === 'admin') return { ok: true, alreadyAdmin: true };
-  if (anyHumanAdmin()) throw new HttpError(403, 'This instance already has an admin', 'has_admin');
+  if (hasAdmin()) throw new HttpError(403, 'This instance already has an admin', 'has_admin');
   getDb().prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(u.id);
   return { ok: true, role: 'admin' };
 });
 
 router.get('/api/admin/claimable', (ctx) => {
   requireUser(ctx);
-  return { claimable: !anyHumanAdmin() };
+  return { claimable: !hasAdmin() };
 });
 
 router.post('/api/auth/login', (ctx) => {
@@ -2165,7 +2162,7 @@ router.get('/api/insights', (ctx) => {
 // ─── Sources ────────────────────────────────────────────────────────────────
 
 router.get('/api/sources', (ctx) => {
-  requireUser(ctx);
+  const viewer = requireUser(ctx);
   const db = getDb();
   // The catalog, the board page and the health table are identical for every
   // user and only move when a sweep writes. A short shared copy keeps a visit
@@ -2173,7 +2170,7 @@ router.get('/api/sources', (ctx) => {
   const sQ = str(ctx.query.get('q'), 80).trim();
   const sLimit = Math.min(200, Math.max(20, Math.floor(Number(ctx.query.get('limit') || 60)) || 60));
   const sOffset = Math.max(0, Math.floor(Number(ctx.query.get('offset') || 0)) || 0);
-  return publicCached(`sources|${sQ}|${sLimit}|${sOffset}`, () => {
+  const shared: any = publicCached(`sources|${sQ}|${sLimit}|${sOffset}`, () => {
   const health = db
     .prepare(
       `SELECT provider, label, group_name, last_run_at, last_ok_at, last_error, consecutive_failures,
@@ -2221,6 +2218,8 @@ router.get('/api/sources', (ctx) => {
     runs: db.prepare('SELECT * FROM runs ORDER BY id DESC LIMIT 15').all(),
   };
   });
+  // Outside the shared copy: who may edit a board differs from one viewer to the next.
+  return { ...shared, companies: shared.companies.map((c: any) => ({ ...c, can_edit: mayEditBoard(viewer, c) })) };
 });
 
 router.post('/api/sources/companies', async (ctx) => {
@@ -2230,8 +2229,11 @@ router.post('/api/sources/companies', async (ctx) => {
 
   // One path for both shapes: a single careers URL, or a pasted list of them.
   const lines = bulk
-    ? bulk.split(/[\r\n,]+/).map((l) => l.trim()).filter(Boolean).slice(0, 200)
+    ? bulk.split(/[\r\n,]+/).map((l) => l.trim()).filter(Boolean)
     : [str(ctx.body.url, 500).trim()];
+  // Each line can be a fetch of a page somewhere else, so the list is bounded.
+  const most = u.role === 'admin' ? 200 : 25;
+  if (lines.length > most) throw bad(`Add at most ${most} boards at a time`, 'too_many');
 
   type Ok = { name: string; ats: string; token: string; id: number };
   const added: Ok[] = [];
@@ -2263,6 +2265,10 @@ router.post('/api/sources/companies', async (ctx) => {
       skipped.push({ input, reason: `Unknown ATS: ${ats}` });
       continue;
     }
+    if (!validBoardToken(ats, token)) {
+      skipped.push({ input: input || token, reason: 'That board token has characters a token never has' });
+      continue;
+    }
     if (db.prepare('SELECT id FROM companies WHERE ats = ? AND token = ?').get(ats, token)) {
       skipped.push({ input, reason: 'Already on the list' });
       continue;
@@ -2282,17 +2288,38 @@ router.post('/api/sources/companies', async (ctx) => {
 });
 
 
+/** A token ends up inside a vendor address, often as its hostname. */
+function validBoardToken(ats: string, token: string): boolean {
+  const part = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}';
+  // Workday is "tenant|SiteId".
+  return new RegExp(ats === 'workday' ? `^${part}\\|${part}$` : `^${part}$`).test(token);
+}
+
+/** Boards are shared by everyone: admins edit any, a member only their own. */
+function mayEditBoard(user: { id: number; role: string }, board: { added_by?: number | null }): boolean {
+  return user.role === 'admin' || board.added_by === user.id;
+}
+
+function requireBoardAccess(ctx: Ctx): number {
+  const user = requireUser(ctx);
+  const id = Number(ctx.params.id);
+  const board = getDb().prepare('SELECT added_by FROM companies WHERE id = ?').get(id) as any;
+  if (!board) throw notFound('No such board');
+  if (!mayEditBoard(user, board)) throw forbidden('Only an admin, or whoever added this board, can change it');
+  return id;
+}
+
 router.delete('/api/sources/companies/:id', (ctx) => {
-  requireUser(ctx);
-  getDb().prepare('DELETE FROM companies WHERE id = ?').run(Number(ctx.params.id));
+  const id = requireBoardAccess(ctx);
+  getDb().prepare('DELETE FROM companies WHERE id = ?').run(id);
   return { ok: true };
 });
 
 router.put('/api/sources/companies/:id', (ctx) => {
-  requireUser(ctx);
+  const id = requireBoardAccess(ctx);
   getDb()
     .prepare('UPDATE companies SET enabled = ?, name = COALESCE(?, name) WHERE id = ?')
-    .run(ctx.body.enabled ? 1 : 0, ctx.body.name ? str(ctx.body.name, 120) : null, Number(ctx.params.id));
+    .run(ctx.body.enabled ? 1 : 0, ctx.body.name ? str(ctx.body.name, 120) : null, id);
   return { ok: true };
 });
 

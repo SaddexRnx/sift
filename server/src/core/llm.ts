@@ -9,7 +9,8 @@
  * instance's legacy settings.
  */
 import { randomUUID } from 'node:crypto';
-import { setting, setSetting } from '../db.ts';
+import { getDb, setting, setSetting } from '../db.ts';
+import { safeFetch } from './guard.ts';
 import { softenDashes } from './text.ts';
 import type { JobRow } from './upsert.ts';
 import type { Profile, Verdict } from './rules.ts';
@@ -203,14 +204,25 @@ function cooldownFor(error: ModelError): number {
   return 2 * 60_000;
 }
 
+/**
+ * The model address is typed by a person. The owner's own pool, and admins, may
+ * point at this machine (Ollama); a member may only reach public hosts.
+ */
+function mayUsePrivate(userId?: number | null): boolean {
+  if (!userId || userId <= 0 || setting(keyFor(userId)) === null) return true;
+  const row = getDb().prepare('SELECT role FROM users WHERE id = ?').get(userId) as { role?: string } | undefined;
+  return row?.role === 'admin';
+}
+
 async function callProvider(
   provider: LlmProvider,
   messages: Array<{ role: string; content: string }>,
-  opts: { json?: boolean; maxTokens?: number } = {}
+  opts: { json?: boolean; maxTokens?: number; userId?: number | null } = {}
 ): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${provider.baseUrl}/chat/completions`, {
+    res = await safeFetch(`${provider.baseUrl}/chat/completions`, {
+      allowPrivate: mayUsePrivate(opts.userId),
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
       body: JSON.stringify({
@@ -220,7 +232,7 @@ async function callProvider(
         max_tokens: opts.maxTokens ?? 1200,
         ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
       }),
-      signal: AbortSignal.timeout(45_000),
+      timeout: 45_000,
     });
   } catch (error: any) {
     throw modelError(`${provider.label} could not be reached: ${error?.message || 'network error'}`);
@@ -380,7 +392,7 @@ export async function testModel(userId?: number, providerId?: string): Promise<{
   const results: Array<{ id: string; label: string; model: string; ok: boolean; error?: string; reply?: string }> = [];
   for (const provider of selected) {
     try {
-      const reply = (await callProvider(provider, [{ role: 'user', content: 'Reply with exactly one word: ready' }], { maxTokens: 12 })).trim().slice(0, 80);
+      const reply = (await callProvider(provider, [{ role: 'user', content: 'Reply with exactly one word: ready' }], { maxTokens: 12, userId })).trim().slice(0, 80);
       clearCooldown(userId, provider.id);
       setSetting(`llm_active_provider:${userId || 0}`, provider.id);
       results.push({ id: provider.id, label: provider.label, model: provider.model, ok: true, reply });

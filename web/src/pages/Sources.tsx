@@ -121,13 +121,21 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
   };
 
   const toggle = async (c: any) => {
-    await api(`/api/sources/companies/${c.id}`, { method: 'PUT', body: { enabled: c.enabled ? 0 : 1 } });
-    reload();
+    try {
+      await api(`/api/sources/companies/${c.id}`, { method: 'PUT', body: { enabled: c.enabled ? 0 : 1 } });
+      reload();
+    } catch (e: any) {
+      toast.push(e.message);
+    }
   };
   const remove = async (c: any) => {
-    await api(`/api/sources/companies/${c.id}`, { method: 'DELETE' });
-    toast.push(tr('Removed {name}', { name: c.name }));
-    reload();
+    try {
+      await api(`/api/sources/companies/${c.id}`, { method: 'DELETE' });
+      toast.push(tr('Removed {name}', { name: c.name }));
+      reload();
+    } catch (e: any) {
+      toast.push(e.message);
+    }
   };
 
   const grouped: Record<string, Health[]> = {};
@@ -259,6 +267,7 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
                       <td className="tiny faint">{nfmt(c.approx || 0)} {tr("postings")}</td>
                       <td className="tiny faint">{c.last_scan_at ? dfmt(new Date(c.last_scan_at), { year: 'numeric', month: 'short', day: 'numeric' }) : '…'}</td>
                       <td>
+                        {c.can_edit &&
                         <div className="flex gap-1">
                           <button className="iconbtn" title={c.enabled ? tr("Disable") : tr("Enable")} onClick={() => toggle(c)}>
                             <Icon name={c.enabled ? 'check' : 'x'} size={14} />
@@ -266,7 +275,7 @@ export default function Sources({ isAdmin }: {isAdmin: boolean;}) {
                           <button className="iconbtn danger" title={tr("Remove")} onClick={() => remove(c)}>
                             <Icon name="trash" size={14} />
                           </button>
-                        </div>
+                        </div>}
                       </td>
                     </tr>
                   )}
