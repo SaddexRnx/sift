@@ -11,7 +11,7 @@ every source, folds proven duplicates, and shows the rule behind every score.
 [![Dependencies](https://img.shields.io/badge/runtime%20deps-0-52705a?style=flat-square)](#quick-start)
 [![Database](https://img.shields.io/badge/db-sqlite%20%28built%20in%29-52705a?style=flat-square)](#configuration)
 [![License](https://img.shields.io/badge/license-MIT-52705a?style=flat-square)](#license)
-[![GitHub](https://img.shields.io/badge/github-SaddexRnx%2Fsift-181717?style=flat-square&logo=github)](https://github.com/SaddexRnx/sift)
+[![CI](https://github.com/SaddexRnx/sift/actions/workflows/ci.yml/badge.svg)](https://github.com/SaddexRnx/sift/actions/workflows/ci.yml)
 
 [Quick start](#quick-start) · [Features](#features) · [Deploy](#put-it-live) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
 
@@ -143,7 +143,7 @@ npm start
 ```
 
 Open `http://localhost:4173`, create the first account, paste your CV, and press
-**Sweep everything**. The first scan visits the 15,652-board directory through a
+**Sweep everything**. The first scan visits a directory of about 15,600 boards through a
 rotating 1,200-board batch, plus public feeds, and yields tens of thousands of
 postings. Later sweeps pick up where the rotation left off.
 
@@ -189,6 +189,7 @@ every score. The honest setup is a small VPS with a persistent disk:
 If the machine is behind NAT, `cloudflared tunnel --url http://localhost:4173`
 gives a public HTTPS URL without opening a port. Do not put this on Vercel or
 Netlify: their functions have no durable SQLite, and the sweep takes minutes.
+
 ---
 
 ## Configuration
@@ -459,5 +460,5 @@ MIT.
 
 ## Author
 
-Built by [SaddexRnx](https://github.com/SaddexRnx) ·
-[github.com/SaddexRnx/sift](https://github.com/SaddexRnx/sift)
+Built by [Saddek Renane](https://github.com/SaddexRnx), a developer in Algeria.
+Questions: [Telegram](https://t.me/Saddex_x).
