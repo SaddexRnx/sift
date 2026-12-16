@@ -13,7 +13,7 @@ every source, folds proven duplicates, and shows the rule behind every score.
 [![License](https://img.shields.io/badge/license-MIT-52705a?style=flat-square)](#license)
 [![CI](https://github.com/SaddexRnx/sift/actions/workflows/ci.yml/badge.svg)](https://github.com/SaddexRnx/sift/actions/workflows/ci.yml)
 
-[Quick start](#quick-start) · [Features](#features) · [Deploy](#put-it-live) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
+[Try it](https://sift.sdxrnx.xyz) · [Quick start](#quick-start) · [Features](#features) · [Deploy](#put-it-live) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
 
 </div>
 
