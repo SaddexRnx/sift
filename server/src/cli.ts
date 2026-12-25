@@ -51,6 +51,14 @@ if (cmd === 'opportunities') {
   process.exit(0);
 }
 
+if (cmd === 'backfill') {
+  const { backfillFacts } = await import('./core/repair.ts');
+  // `backfill --dry` only counts.
+  const res = await backfillFacts({ dryRun: process.argv.includes('--dry') });
+  console.log(`visa: ${res.yes} yes, ${res.no} no; level raised to senior: ${res.senior}`);
+  process.exit(0);
+}
+
 if (cmd === 'dedupe') {
   const { dedupeCorpus } = await import('./core/repair.ts');
   // `dedupe --dry` only counts.

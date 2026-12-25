@@ -115,8 +115,23 @@ export function ScoreLabel({ value }: {value: number | null;}) {
 
 /** Board feeds repeat the city as the region ("Berlin, Berlin, Germany").
  * Show the place once without losing a genuinely distinct region. */
+// Some stored places carry a German state as a constant.
+const STATES: Record<string, string> = {
+  BADEN_WUERTTEMBERG: 'Baden-Württemberg', BAYERN: 'Bayern', BERLIN: 'Berlin', BRANDENBURG: 'Brandenburg',
+  BREMEN: 'Bremen', HAMBURG: 'Hamburg', HESSEN: 'Hessen', MECKLENBURG_VORPOMMERN: 'Mecklenburg-Vorpommern',
+  NIEDERSACHSEN: 'Niedersachsen', NORDRHEIN_WESTFALEN: 'Nordrhein-Westfalen', RHEINLAND_PFALZ: 'Rheinland-Pfalz',
+  SAARLAND: 'Saarland', SACHSEN: 'Sachsen', SACHSEN_ANHALT: 'Sachsen-Anhalt',
+  SCHLESWIG_HOLSTEIN: 'Schleswig-Holstein', THUERINGEN: 'Thüringen',
+};
+
 export function cleanLocation(value?: string | null, country?: string | null): string {
-  const parts = String(value || '').split(',').map((part) => part.trim()).filter(Boolean);
+  const parts = String(value || '').split(',').map((part) => part.trim()).filter(Boolean)
+    .map((part, i, all) => {
+      if (STATES[part]) return STATES[part];
+      // "Munich, de": a bare lower-case country code at the end.
+      if (i > 0 && i === all.length - 1 && /^[a-z]{2}$/.test(part)) return countryName(part.toUpperCase());
+      return part;
+    });
   const seen = new Set<string>();
   const unique: string[] = [];
   for (const part of parts) {
