@@ -24,6 +24,39 @@ type Release = {
 };
 
 const RELEASES: Release[] = [
+  {
+    version: "v7",
+    date: "2026-12-25",
+    title: "A new address, and a visa filter.",
+    deck: "Sift now lives at sift.sdxrnx.xyz. The job list learned what a real job hunt showed it was missing.",
+    entries: [
+      { kind: "added", text: "A visa filter on the job list: visa support, no sponsorship, or not mentioned. It is read from the wording of the posting, so check it before you apply." },
+      { kind: "changed", text: "The address is now sift.sdxrnx.xyz. Old links are forwarded. Signed-in readers sign in once more, and likes kept in the browser on the old address do not follow." },
+      { kind: "changed", text: "When one company lists the same title several times on a page, the newest shows and the others fold behind a button." },
+      { kind: "changed", text: "The counts beside each filter are hidden while a filter is on, because they describe the whole index." },
+      { kind: "fixed", text: "Pay published on Ashby boards is now read. It fills in as each board is scanned again." },
+      { kind: "fixed", text: "A role asking six years of experience or more is no longer tagged Mid-level." },
+      { kind: "fixed", text: "Places no longer read like codes, and Remote OK and We Work Remotely are spelled properly." },
+      { kind: "removed", text: "Nothing." },
+    ],
+  },
+  {
+    version: "v6",
+    date: "2026-12-13",
+    title: "Fresher cards, fewer repeats, a faster site.",
+    deck: "The deck was rebuilt around pay and freshness, the same job stops appearing twice, and thousands of company boards joined the crawl.",
+    entries: [
+      { kind: "added", text: "A new card: pay first, then up to three skills, years of experience and one line about the work." },
+      { kind: "added", text: "Deck filters for the type of job and for postings that show pay." },
+      { kind: "added", text: "6,493 more company boards, and DevITjobs UK." },
+      { kind: "changed", text: "The deck only deals postings from the last seven days." },
+      { kind: "changed", text: "The deck is easier to use on a phone." },
+      { kind: "fixed", text: "The same job from two boards is shown once: 1,892 duplicates were merged, and old links still open." },
+      { kind: "fixed", text: "Slow page reads no longer freeze the whole site." },
+      { kind: "fixed", text: "Security holes that a member account or a typed address could reach are closed." },
+      { kind: "removed", text: "Postings older than seven days are no longer dealt in the deck." },
+    ],
+  },
  {
  version: 'v5',
  date: '2026-12-11',
