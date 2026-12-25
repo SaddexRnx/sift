@@ -515,7 +515,9 @@ async function loadPublicJobs(query: URLSearchParams) {
   if (source) { where.push('j.source = ?'); params.push(source); }
   const visa = str(ctx.query.get('visa'), 10);
   if (visa === 'yes' || visa === 'no') { where.push('j.visa = ?'); params.push(visa); }
-  else if (visa === 'unknown') where.push('j.visa IS NULL');
+  // Asked through the small index: reading the column itself means walking past
+  // each posting's whole text, which took 48 seconds to count.
+  else if (visa === 'unknown') where.push('j.id NOT IN (SELECT id FROM jobs WHERE visa IS NOT NULL)');
   if (minSalary > 0) { where.push('COALESCE(j.salary_max, j.salary_min, 0) >= ?'); params.push(minSalary); }
   if (maxAge > 0) { where.push('j.first_seen_at >= ?'); params.push(new Date(Date.now() - maxAge * 864e5).toISOString()); }
   const countrySet = str(ctx.query.get('countries'), 160).split(',').map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 30);
@@ -550,6 +552,8 @@ async function loadPublicJobs(query: URLSearchParams) {
     ? snapshot().open
     : where.length === 2 && remote === '1'
       ? snapshot().facets.remote
+      : where.length === 2 && visa === 'unknown'
+      ? Math.max(0, snapshot().open - (await readGet<{ n: number }>('SELECT COUNT(*) AS n FROM jobs WHERE visa IS NOT NULL'))!.n)
       : (await readGet<{ n: number }>(`SELECT COUNT(*) AS n FROM jobs j ${whereSql}`, ...params))!.n;
   return {
     jobs: rows,
