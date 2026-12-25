@@ -36,6 +36,38 @@ export function yearsIn(text: string): number | null {
   return n >= 1 && n <= 15 ? n : null;
 }
 
+// "Visa" the permit, not the card company.
+const V = String.raw`visas?(?![a-z])(?!\s*(?:card|debit|credit|payment|checkout|network|inc\b|(?:,|and|&)\s*mastercard))`;
+const word = (source: string) => new RegExp(source, 'i');
+const VISA_WORD = word(String.raw`${V}|sponsor|work permit`);
+const VISA_CONTEXT = word(String.raw`${V}|work permit|immigration|h-?1b|right to work|work authori[sz]ation|employment authori[sz]ation|employment sponsorship|(?:eligible|authori[sz]ed) to (?:live and )?work|without (?:requiring )?(?:\w+ )?sponsorship|offer sponsorship|sponsorship (?:is )?(?:not (?:available|offered|provided)|unavailable)`);
+const VISA_NO = word(String.raw`\b(?:no|not|unable|cannot|can['’]t|won['’]t|without|don['’]t|doesn['’]t)\b[^.;\n]{0,60}?(?:${V}|sponsor)|(?:${V}|sponsorship)[^.;\n]{0,40}?\b(?:is not|isn['’]t|not (?:available|offered|provided|possible)|unavailable)\b|kein(?:e)? visa`);
+// "Visa sponsorship: No", and candidates who need it being turned away.
+const VISA_NO_AFTER = word(String.raw`(?:${V}|sponsorship)[^.;\n]{0,20}?[:–—-]\s*(?:no\b|none\b)|requir\w*[^.;\n]{0,30}?sponsorship[^.;\n]{0,40}?\b(?:not|cannot|unable)\b`);
+// An application form asking the reader is not an offer.
+const VISA_ASKS = /asks whether|not (?:been )?specified|\?|\b(?:do|will|would|are) you\b/i;
+// Offers only: a duty that handles visas, or the card company's own products, is not one.
+const VISA_YES = word(String.raw`${V} (?:sponsorship|support(?! (?:paperwork|team))|assistance)|\bsponsor(?:s|ing)?\b[^.;\n]{0,30}?(?:visas\b|work permit)|(?:support|help|assist)(?:s|ing)? (?:you )?(?:with|in|for)\b[^.;\n]{0,25}?(?:visa|work permit)(?![a-z])[^.;\n]{0,5}|(?:visa|work permit)s?(?![a-z])[^.;\n]{0,30}?\b(?:sponsored|provided|offered|supported|available)|(?:relocation|visa) (?:and|&) (?:visa|relocation)|visa[- ]unterst`);
+// Kept for staff already there, or for rare cases, is no offer to an applicant.
+const VISA_LIMITED = /\binternals?\b[^.;\n]{0,20}?(?:candidates|individuals|applicants|employees)|existing[^.;\n]{0,20}?visa|exceptional circumstances|not available as standard/i;
+
+/** Whether a posting says it helps with a visa: 'yes', 'no', or null when it does not say. */
+export function visaOf(text: string): 'yes' | 'no' | null {
+  let yes = false;
+  for (const sentence of String(text || '').split(/(?<=[.!?;])\s+|\n+|,?\s+(?:but|however)\s+/)) {
+    if (!VISA_WORD.test(sentence) || !VISA_CONTEXT.test(sentence) || VISA_ASKS.test(sentence)) continue;
+    if (VISA_NO.test(sentence) || VISA_NO_AFTER.test(sentence) || VISA_LIMITED.test(sentence)) return 'no';
+    if (VISA_YES.test(sentence)) yes = true;
+  }
+  return yes ? 'yes' : null;
+}
+
+/** The title decides the level; a plain title asking six years or more is senior. */
+export function levelFor(fromTitle: string | null, description: string): string | null {
+  if (fromTitle && fromTitle !== 'mid') return fromTitle;
+  return (yearsIn(description) ?? 0) >= 6 ? 'senior' : fromTitle;
+}
+
 const DUTIES = /^(?:(?:key |main |your |job )?(?:responsibilities|duties)(?: and \w+)?|what (?:you['’]?ll|you will) (?:do|be doing|work on)|what you do|your (?:role|tasks|mission|impact)|the role|in this role,? you(?: will|['’]ll)?|(?:deine|ihre|unsere) aufgaben|aufgaben(?:gebiet)?|das erwartet (?:dich|sie)|(?:vos|tes) missions|missions|arbetsuppgifter|ansvarsområden|funciones|responsabilidades)\b/i;
 
 /**

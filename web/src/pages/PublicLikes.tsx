@@ -13,6 +13,7 @@ import { count, countryName, dfmt, nfmt, tr } from '../i18n.ts';
 import { cleanLocation, Icon } from '../ui.tsx';
 import PublicFooter from '../components/PublicFooter.tsx';
 import PublicHeader from '../components/PublicHeader.tsx';
+import { sourceLabel } from '../core/sourceName';
 import {
   EMPTY_DECK,
   facetsOf,
@@ -26,10 +27,6 @@ import {
 /** How many postings to ask about when the page opens. Enough for a screen
  * and a scroll; the rest are checked as the reader scrolls to them. */
 const REFRESH_ALL = 120;
-
-function sourceLabel(source: string) {
-  return String(source || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
 
 /** "85k–120k EUR", or nothing. A salary below a thousand is scraped noise. */
 function pay(min?: number | null, max?: number | null, currency?: string | null): string | null {

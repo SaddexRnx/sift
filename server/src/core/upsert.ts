@@ -23,6 +23,7 @@
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getDb, nowIso } from '../db.ts';
+import { levelFor, visaOf } from './cardfacts.ts';
 
 /** Size of the write-ahead log, for the slow-chunk log line only. */
 function walBytes(): number {
@@ -90,6 +91,7 @@ export type JobRow = {
   employment_type: string | null;
   department: string | null;
   seniority: string | null;
+  visa: string | null;
   description: string;
   salary_min: number | null;
   salary_max: number | null;
@@ -191,7 +193,8 @@ export function prepare(
     remote: remote ? 1 : 0,
     employment_type: detectEmployment(`${title} ${description.slice(0, 600)}`, input.employmentType || undefined),
     department: input.department ? clean(input.department, 120) : null,
-    seniority: detectSeniority(title),
+    seniority: levelFor(detectSeniority(title), description),
+    visa: visaOf(description),
     description,
     description_hash: descHash,
     salary_min: salaryMin,
@@ -298,8 +301,8 @@ export function upsertMany(
   const insertJob = db.prepare(
     `INSERT INTO jobs (identity, fingerprint, simhash, title, company, company_norm, location, country, remote,
       employment_type, department, seniority, description, description_hash, salary_min, salary_max,
-      currency, posted_at, first_seen_at, last_seen_at, canonical_url, apply_url, source, quality)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      currency, posted_at, first_seen_at, last_seen_at, canonical_url, apply_url, source, quality, visa)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   );
   const enrich = db.prepare(
     `UPDATE jobs SET
@@ -317,6 +320,7 @@ export function upsertMany(
          WHEN ? IS NOT NULL AND ? < posted_at THEN ?
          ELSE posted_at END,
        quality = MAX(quality, ?),
+       visa = COALESCE(?, visa),
        last_seen_at = ?
      WHERE id = ?`
   );
@@ -360,7 +364,7 @@ export function upsertMany(
       stated, r.salary_min, r.salary_min, stated, r.salary_max, r.salary_max, stated, r.currency, r.currency,
       r.location, r.country, r.apply_url,
       r.posted_at, r.posted_at, r.posted_at, r.posted_at,
-      r.quality, now, targetId
+      r.quality, r.visa, now, targetId
     );
     addSource.run(targetId, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
     ids.push(targetId);
@@ -452,7 +456,7 @@ export function upsertMany(
           r.identity, r.fingerprint, r.simhash, r.title, r.company, r.company_norm, r.location, r.country,
           r.remote, r.employment_type, r.department, r.seniority, r.description, r.description_hash,
           r.salary_min, r.salary_max, r.currency, r.posted_at, now, now, r.canonical_url, r.apply_url,
-          providerId, r.quality
+          providerId, r.quality, r.visa
         );
         const id = Number(info.lastInsertRowid);
         addSource.run(id, providerId, input.externalId || r.canonical_url, r.canonical_url, now);
