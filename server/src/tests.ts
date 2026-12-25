@@ -1326,3 +1326,48 @@ test('the open board lists add only boards with roles and a sane token', () => {
     ['teamtailor', 'nice-co', 'Nice Co', null],
   ]);
 });
+
+test('visa wording is read as yes, no, or nothing', async () => {
+  const { visaOf } = await import('./core/cardfacts.ts');
+  assert.equal(visaOf('We offer visa sponsorship and relocation help.'), 'yes');
+  assert.equal(visaOf('Visa support is available for the right person.'), 'yes');
+  assert.equal(visaOf('Relocation and visa assistance.'), 'yes');
+  assert.equal(visaOf('We are unable to sponsor visas for this role.'), 'no');
+  assert.equal(visaOf('Visa sponsorship is not available.'), 'no');
+  assert.equal(visaOf('You must have the right to work in the UK without sponsorship.'), 'no');
+  assert.equal(visaOf('We sponsor local meetups and conferences.'), null);
+  assert.equal(visaOf('You will support Visa card payments.'), null);
+  assert.equal(visaOf('Great team, free lunch.'), null);
+  assert.equal(visaOf('Will you now or in the future require sponsorship for employment visa status (e.g., H-1B)?'), null);
+  assert.equal(visaOf('Visa sponsorship: No'), 'no');
+  assert.equal(visaOf('You must be eligible to work in the US without sponsorship.'), 'no');
+  assert.equal(visaOf('Sponsorship is not available for this role'), 'no');
+  assert.equal(visaOf('AUMOVIO may offer visa support for internal candidates.'), 'no');
+  assert.equal(visaOf('Visa sponsorship is only considered in exceptional circumstances.'), 'no');
+  assert.equal(visaOf('Support and oversee the implementation of new Visa products.'), null);
+  assert.equal(visaOf('You will help shape the strategic direction of Visa.'), null);
+  assert.equal(visaOf('Run team surveys and support visa paperwork and expense reporting'), null);
+  assert.equal(visaOf('We support you in your visa process if needed.'), 'yes');
+  assert.equal(visaOf('Support with HSM visa and 30% ruling'), 'yes');
+  assert.equal(visaOf("We can't offer relocation, but we sponsor visas."), 'yes');
+  assert.equal(visaOf('Candidates requiring visa sponsorship will not be considered.'), 'no');
+});
+
+test('a plain title asking six years or more is senior', async () => {
+  const { levelFor } = await import('./core/cardfacts.ts');
+  assert.equal(levelFor('mid', '6+ years of experience with React'), 'senior');
+  assert.equal(levelFor('mid', '3 years of experience with React'), 'mid');
+  assert.equal(levelFor('junior', '8 years of experience'), 'junior');
+  assert.equal(levelFor(null, 'no experience needed'), null);
+});
+
+test('Ashby pay is read from the salary component', async () => {
+  const { ashbyPay } = await import('./providers/ats.ts');
+  const pay = ashbyPay({ compensationTierSummary: '€110K – €160K', summaryComponents: [
+    { compensationType: 'Salary', interval: '1 YEAR', currencyCode: 'EUR', minValue: 110000, maxValue: 160000 },
+  ] });
+  assert.equal(pay.salaryMin, 110000);
+  assert.equal(pay.salaryMax, 160000);
+  assert.equal(pay.currency, 'EUR');
+  assert.deepEqual(ashbyPay({ compensationTierSummary: 'Offers Equity', summaryComponents: [] }), {});
+});

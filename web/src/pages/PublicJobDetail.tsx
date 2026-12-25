@@ -4,6 +4,7 @@ import { money, timeAgo, useApi } from '../api.ts';
 import { count, countryName, tr } from '../i18n.ts';
 import { cleanLocation, Icon } from '../ui.tsx';
 import type { PublicRole } from './PublicJobs.tsx';
+import { sourceLabel } from '../core/sourceName';
 
 type Contact = { kind: 'email' | 'linkedin' | 'name'; value: string };
 type Source = { provider: string; url: string; label: string | null };
@@ -16,10 +17,6 @@ type DetailResponse = {
 
 function safeUrl(url?: string | null) {
   return url && /^https?:\/\//i.test(url) ? url : null;
-}
-
-function sourceLabel(source: string) {
-  return source.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function levelLabel(level: string | null) {

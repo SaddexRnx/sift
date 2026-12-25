@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
 import { parseSalary, detectRemote, countryFromJob, qualityScore, fingerprint } from './normalize.ts';
 import { sameRole, titlesAgree } from './upsert.ts';
+import { levelFor, visaOf } from './cardfacts.ts';
 import { ATS_IDS } from '../providers/index.ts';
 
 export function repairDerived(dbPath?: string) {
@@ -155,4 +156,54 @@ export async function dedupeCorpus(opts: { dbPath?: string; dryRun?: boolean; ba
   }
   db.close();
   return result;
+}
+
+/**
+ * Fill the visa and level fields for postings stored before they were read from
+ * the text. Only rows whose wording could matter are read, in short
+ * transactions, so the server stays awake while it runs.
+ */
+export async function backfillFacts(opts: { dbPath?: string; dryRun?: boolean; batch?: number } = {}) {
+  const path = opts.dbPath || resolve(process.env.DATA_DIR || './data', 'sift.db');
+  const db = new DatabaseSync(path, opts.dryRun ? { readOnly: true } : {});
+  db.exec('PRAGMA busy_timeout = 30000;');
+  const batch = opts.batch || 200;
+  // Only recent postings: older ones are leaving the lists, and reading the
+  // whole corpus would take the one processor away from readers.
+  const since = new Date(Date.now() - 60 * 864e5).toISOString();
+  const ids = (match: string, extra = '') =>
+    (db.prepare(
+      `SELECT j.id FROM jobs_fts f JOIN jobs j ON j.id = f.rowid
+        WHERE jobs_fts MATCH ? AND +j.first_seen_at >= ? ${extra}`
+    ).all(match, since) as any[]).map((row) => Number(row.id));
+  const read = db.prepare('SELECT description, seniority FROM jobs WHERE id = ?');
+  const setVisa = opts.dryRun ? null : db.prepare('UPDATE jobs SET visa = ? WHERE id = ?');
+  const setLevel = opts.dryRun ? null : db.prepare("UPDATE jobs SET seniority = 'senior' WHERE id = ?");
+  const counts = { yes: 0, no: 0, senior: 0 };
+
+  const walk = async (list: number[], visit: (id: number, row: any) => void) => {
+    for (let i = 0; i < list.length; i += batch) {
+      if (!opts.dryRun) db.exec('BEGIN');
+      for (const id of list.slice(i, i + batch)) {
+        const row = read.get(id) as any;
+        if (row) visit(id, row);
+      }
+      if (!opts.dryRun) db.exec('COMMIT');
+      await new Promise((done) => setTimeout(done, opts.dryRun ? 0 : 50));
+    }
+  };
+
+  await walk(ids('description : (visa* OR sponsor*)'), (id, row) => {
+    const visa = visaOf(row.description);
+    if (!visa) return;
+    counts[visa]++;
+    setVisa?.run(visa, id);
+  });
+  await walk(ids('description : (experience OR erfahrung OR erfarenhet OR experiencia)', "AND j.seniority = 'mid'"), (id, row) => {
+    if (row.seniority !== 'mid' || levelFor('mid', row.description) !== 'senior') return;
+    counts.senior++;
+    setLevel?.run(id);
+  });
+  db.close();
+  return counts;
 }

@@ -473,6 +473,9 @@ CREATE INDEX IF NOT EXISTS uj_feed ON user_jobs(user_id, job_id, score DESC, sta
 `);
   add('provider_health', 'last_found', 'last_found INTEGER NOT NULL DEFAULT 0');
   add('provider_health', 'last_new', 'last_new INTEGER NOT NULL DEFAULT 0');
+  // 'yes' or 'no' when a posting says whether it helps with a visa.
+  add('jobs', 'visa', 'visa TEXT');
+  d.exec('CREATE INDEX IF NOT EXISTS jobs_visa ON jobs(visa, COALESCE(posted_at, first_seen_at)) WHERE visa IS NOT NULL');
 
   // A killed or crashed process leaves its run row at 'running' forever, which
   // makes the Sources page claim a sweep is still in flight. Close them on boot:
