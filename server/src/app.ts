@@ -513,6 +513,9 @@ async function loadPublicJobs(query: URLSearchParams) {
   }
   if (city) { where.push('j.location LIKE ?'); params.push(`%${city}%`); }
   if (source) { where.push('j.source = ?'); params.push(source); }
+  const visa = str(ctx.query.get('visa'), 10);
+  if (visa === 'yes' || visa === 'no') { where.push('j.visa = ?'); params.push(visa); }
+  else if (visa === 'unknown') where.push('j.visa IS NULL');
   if (minSalary > 0) { where.push('COALESCE(j.salary_max, j.salary_min, 0) >= ?'); params.push(minSalary); }
   if (maxAge > 0) { where.push('j.first_seen_at >= ?'); params.push(new Date(Date.now() - maxAge * 864e5).toISOString()); }
   const countrySet = str(ctx.query.get('countries'), 160).split(',').map((c) => c.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 30);
@@ -533,7 +536,7 @@ async function loadPublicJobs(query: URLSearchParams) {
   const rows = await readAll(
     `SELECT j.id, j.title, j.company, j.location, j.country, j.remote, j.employment_type,
             j.seniority, j.salary_min, j.salary_max, j.currency, j.posted_at, j.first_seen_at,
-            j.canonical_url, j.apply_url, j.source, j.department, j.liveness
+            j.canonical_url, j.apply_url, j.source, j.department, j.liveness, j.visa
        FROM jobs j ${whereSql}
       ORDER BY ${order} LIMIT ? OFFSET ?`,
     ...params, limit, offset

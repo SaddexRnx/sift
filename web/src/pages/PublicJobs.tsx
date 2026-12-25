@@ -6,6 +6,7 @@ import { cleanLocation, Icon } from '../ui.tsx';
 import PublicFooter from '../components/PublicFooter.tsx';
 import PublicHeader from '../components/PublicHeader.tsx';
 import PublicJobDetail from './PublicJobDetail.tsx';
+import { sourceLabel } from '../core/sourceName';
 
 export type PublicRole = {
   id: number;
@@ -24,6 +25,7 @@ export type PublicRole = {
   canonical_url: string;
   apply_url: string | null;
   source: string;
+  visa?: string | null;
   department: string | null;
   liveness: string;
 };
@@ -63,10 +65,6 @@ function levelLabel(level: string) {
   return tr(labels[level] || level);
 }
 
-function sourceLabel(source: string) {
-  return source.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 function safeUrl(url?: string | null) {
   return url && /^https?:\/\//i.test(url) ? url : null;
 }
@@ -91,6 +89,8 @@ function RoleRow({ role }: { role: PublicRole }) {
           <span className='pub-tag pub-tag-place'><Icon name='pin' size={13} />{place}</span>
           <RemoteTag remote={role.remote} />
           {role.seniority && <span className='pub-tag'>{levelLabel(role.seniority)}</span>}
+          {role.visa === 'yes' && <span className='pub-tag'>{tr('Visa support')}</span>}
+          {role.visa === 'no' && <span className='pub-tag'>{tr('No visa sponsorship')}</span>}
           {pay && <span className='pub-tag pub-tag-pay'><Icon name='wallet' size={13} />{pay}</span>}
         </div>
       </div>
@@ -100,6 +100,34 @@ function RoleRow({ role }: { role: PublicRole }) {
       </div>
     </Link>
   );
+}
+
+// One company often lists a title many times (separate openings, or reposts).
+// The page shows the newest and folds the others behind a button.
+function RoleGroup({ roles }: { roles: PublicRole[] }) {
+  const [open, setOpen] = useState(false);
+  const [first, ...rest] = roles;
+  return (
+    <>
+      <RoleRow role={first} />
+      {rest.length > 0 && (
+        <button type='button' className='pub-more' aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+          {open ? tr('Show fewer') : tr('+{n} more with this title at {company}', { n: String(rest.length), company: first.company })}
+        </button>
+      )}
+      {open && rest.map((role) => <RoleRow key={role.id} role={role} />)}
+    </>
+  );
+}
+
+function groupByTitle(rows: PublicRole[]): PublicRole[][] {
+  const groups = new Map<string, PublicRole[]>();
+  for (const role of rows) {
+    const key = [role.company, role.title, role.location].join('|').toLowerCase();
+    const group = groups.get(key);
+    if (group) group.push(role); else groups.set(key, [role]);
+  }
+  return [...groups.values()];
 }
 
 function RailSection({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
@@ -139,6 +167,7 @@ function PublicJobsList({ lang, onLang }: { lang: string; onLang: (lang: string)
   const remote = params.get('remote') || '';
   const seniority = params.get('seniority') || '';
   const source = params.get('source') || '';
+  const visa = params.get('visa') || '';
   const minSalary = Number(params.get('minSalary') || 0) || 0;
   const maxAge = Number(params.get('maxAge') || 0) || 0;
   const sort = params.get('sort') || 'new';
@@ -251,7 +280,13 @@ function PublicJobsList({ lang, onLang }: { lang: string; onLang: (lang: string)
     patch({ countries: Array.from(next).join(',') || null, country: null });
   };
 
+  // The counts beside each choice cover the whole index, so they only mean
+  // something while nothing is filtered.
+  const filtered = !!(q || city || countries || remote || seniority || source || visa || minSalary || maxAge);
+  const visaLabel: Record<string, string> = { yes: tr('Visa support'), no: tr('No visa sponsorship'), unknown: tr('Visa not mentioned') };
+
   const activeChips: { key: string; label: string; clear: () => void }[] = [];
+  if (visa) activeChips.push({ key: 'visa', label: visaLabel[visa] || visa, clear: () => patch({ visa: null }) });
   if (q) activeChips.push({ key: 'q', label: '“' + q + '”', clear: () => { setQDraft(''); patch({ q: null }); } });
   if (city) activeChips.push({ key: 'city', label: city, clear: () => { setCityDraft(''); patch({ city: null }); } });
   if (countries) activeChips.push({ key: 'countries', label: selectedCountries.map((code) => countryName(code, code)).join(', '), clear: () => patch({ countries: null, country: null }) });
@@ -353,7 +388,7 @@ function PublicJobsList({ lang, onLang }: { lang: string; onLang: (lang: string)
                       <label key={row.code} className='pub-check'>
                         <input type='checkbox' checked={selectedCountries.includes(row.code)} onChange={() => toggleCountry(row.code)} />
                         <span>{countryName(row.code, row.code)}</span>
-                        <em>{nfmt(row.n)}</em>
+                        {!filtered && <em>{nfmt(row.n)}</em>}
                       </label>
                     ))}
                   </div>
@@ -399,6 +434,17 @@ function PublicJobsList({ lang, onLang }: { lang: string; onLang: (lang: string)
               </RailSection>
             )}
 
+            <RailSection title={tr('Visa')}>
+              <div className='pub-choice-grid'>
+                {['yes', 'no', 'unknown'].map((value) => (
+                  <button key={value} type='button' className={visa === value ? 'is-on' : ''} onClick={() => patch({ visa: visa === value ? null : value })}>
+                    {visaLabel[value]}
+                  </button>
+                ))}
+              </div>
+              <p className='pub-hint'>{tr('Read from the wording of the posting. Check it before you apply.')}</p>
+            </RailSection>
+
             <RailSection title={tr('Pay floor')} note={minSalary ? tr('{amount}+', { amount: nfmt(minSalary) }) : tr('Any published pay')}>
               <div className='pub-range'>
                 <input
@@ -431,7 +477,7 @@ function PublicJobsList({ lang, onLang }: { lang: string; onLang: (lang: string)
                 <div className='pub-source-list'>
                   {sourceOptions.map((row) => (
                     <button key={row.id} type='button' className={source === row.id ? 'is-on' : ''} onClick={() => patch({ source: source === row.id ? null : row.id })}>
-                      <span>{sourceLabel(row.id)}</span><em>{nfmt(row.n)}</em>
+                      <span>{sourceLabel(row.id)}</span>{!filtered && <em>{nfmt(row.n)}</em>}
                     </button>
                   ))}
                   {(result.data?.sources.length || 0) > 8 && (
@@ -509,7 +555,7 @@ function PublicJobsList({ lang, onLang }: { lang: string; onLang: (lang: string)
 
             {result.data && shownJobs.length > 0 && (
               <div className='pub-role-list'>
-                {shownJobs.map((role) => <RoleRow key={role.id} role={role} />)}
+                {groupByTitle(shownJobs).map((roles) => <RoleGroup key={roles[0].id} roles={roles} />)}
               </div>
             )}
 

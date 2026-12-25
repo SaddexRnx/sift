@@ -15,6 +15,7 @@ import { countryName, nfmt, tr } from '../i18n.ts';
 import { cleanLocation, Icon } from '../ui.tsx';
 import PublicFooter from '../components/PublicFooter.tsx';
 import PublicHeader from '../components/PublicHeader.tsx';
+import { sourceLabel } from '../core/sourceName';
 import {
   EMPTY_DECK,
   affinity,
@@ -55,10 +56,6 @@ const EMPTY_TITLE: Record<Filters['fresh'], string> = {
 };
 const HAND = 6;
 const MAX_LEARNED = 7;
-
-function sourceLabel(source: string) {
-  return String(source || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
 
 /** Pay as a reader reads it: "85k–120k EUR". Whole thousands, no imaginary precision. */
 function pay(min?: number | null, max?: number | null, currency?: string | null): string | null {

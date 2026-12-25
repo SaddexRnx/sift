@@ -79,6 +79,15 @@ export const greenhouse: Provider = {
 
 // ─── Ashby ──────────────────────────────────────────────────────────────────
 
+/** Ashby lists pay as components; the tier summary beside them is only text. */
+export function ashbyPay(compensation: any) {
+  const salary = (compensation?.summaryComponents || []).find(
+    (c: any) => c?.compensationType === 'Salary' && (c.minValue || c.maxValue)
+  );
+  if (!salary) return {};
+  return { ...yearlyPay(salary.minValue, salary.maxValue, salary.interval), currency: salary.currencyCode || null };
+}
+
 export const ashby: Provider = {
   id: 'ashby',
   label: 'Ashby',
@@ -107,9 +116,7 @@ export const ashby: Provider = {
         department: clean(j.department || j.team || '', 120),
         employmentType: j.employmentType || null,
         remote: j.isRemote === true,
-        salaryMin: j.compensation?.compensationTierSummary?.minValue ?? null,
-        salaryMax: j.compensation?.compensationTierSummary?.maxValue ?? null,
-        currency: j.compensation?.compensationTierSummary?.currencyCode ?? null,
+        ...ashbyPay(j.compensation),
       }));
   },
 };
