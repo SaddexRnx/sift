@@ -1,16 +1,9 @@
+import { BrandMark } from './BrandMark';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { LANGUAGES, tr } from '../i18n.ts';
 import { Icon } from '../ui.tsx';
 import { toggleMode, useTheme } from '../theme.ts';
-
-function Mark() {
-  return (
-    <span className='land-mark' aria-hidden='true'>
-      <i /><i /><i /><i /><i />
-    </span>
-  );
-}
 
 export default function PublicHeader({
   lang,
@@ -78,7 +71,7 @@ export default function PublicHeader({
       {open && <button type='button' tabIndex={-1} className='land-scrim' aria-label={tr('Close menu')} onClick={() => { setOpen(false); requestAnimationFrame(() => burger.current?.focus()); }} />}
       <header className='land-header public-header'>
         <Link className='land-brand' to='/' aria-label={tr('Sift home')}>
-          <Mark />
+          <BrandMark />
           <span className='land-wordmark'>Sift</span>
           <span className='land-brand-note'>{tr('the public index')}</span>
         </Link>

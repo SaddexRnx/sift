@@ -1,3 +1,4 @@
+import { BrandMark } from '../components/BrandMark';
 import { LANGUAGES, nfmt, tr } from '../i18n.ts';
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -48,7 +49,7 @@ export default function AuthPage({ onDone, registration, lang, onLang }: {onDone
     <main className="auth" id="main">
       <div className="auth-art">
         <div className="flex items-center gap-2" style={{ position: 'relative' }}>
-          <span className="ledger-mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+          <svg className="brand-mark" viewBox="5 18 90 64" aria-hidden="true"><circle cx="35" cy="50" r="28" fill="currentColor"/><circle cx="65" cy="50" r="28" fill="currentColor"/><path d="M50 26.4A28 28 0 0 1 50 73.6A28 28 0 0 1 50 26.4Z" fill="var(--brass)" /></svg>
           <div>
             <div className="brand-name">{tr("Sift")}</div>
             <div className="brand-sub">{tr("self-hosted job index")}</div>

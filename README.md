@@ -1,23 +1,23 @@
+<p align="center"><b>English</b> · <a href="README.ar.md">العربية</a> · <a href="README.fr.md">Français</a></p>
+
 <div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo.svg" width="112" height="112" alt="Sift logo">
+</picture>
 
 # Sift
 
-**The posting, not the repost.**
+<p><b>The posting, not the repost. A job index you host yourself.</b></p>
 
-A self-hosted job index that crawls company ATS boards and public feeds, keeps
-every source, folds proven duplicates, and shows the rule behind every score.
-
-[![Node](https://img.shields.io/badge/node-22.18%2B-52705a?style=flat-square)](https://nodejs.org)
-[![Dependencies](https://img.shields.io/badge/runtime%20deps-0-52705a?style=flat-square)](#quick-start)
-[![Database](https://img.shields.io/badge/db-sqlite%20%28built%20in%29-52705a?style=flat-square)](#configuration)
-[![License](https://img.shields.io/badge/license-MIT-52705a?style=flat-square)](#license)
-[![CI](https://github.com/SaddexRnx/sift/actions/workflows/ci.yml/badge.svg)](https://github.com/SaddexRnx/sift/actions/workflows/ci.yml)
-
-[Try it](https://sift.sdxrnx.xyz) · [Quick start](#quick-start) · [Features](#features) · [Deploy](#put-it-live) · [How it works](#how-a-posting-travels) · [Configuration](#configuration) · [API](#api) · [Author](#author)
+<p><a href="https://sift.sdxrnx.xyz"><b>Browse open roles</b></a> &nbsp;|&nbsp; <a href="https://t.me/Saddex_x">Telegram</a> &nbsp;|&nbsp; <a href="https://sdxrnx.xyz">My other projects</a></p>
 
 </div>
 
----
+<p align="center">
+  <img src="docs/home.webp" width="100%" alt="The Sift home page">
+</p>
 
 ## Why this exists
 
@@ -458,7 +458,8 @@ a score with a receipt. It is not an acronym. If one helps you remember it:
 
 MIT.
 
-## Author
+## Contact
 
-Built by [Saddek Renane](https://github.com/SaddexRnx), a developer in Algeria.
-Questions: [Telegram](https://t.me/Saddex_x).
+Found a bug, or want to talk about it? Write to me on **[Telegram: @Saddex_x](https://t.me/Saddex_x)**.
+
+Built by [Saddek Renane](https://github.com/SaddexRnx), a developer from Algeria living in Doha.

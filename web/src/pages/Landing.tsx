@@ -1,3 +1,4 @@
+import { BrandMark } from '../components/BrandMark';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, timeAgo, useApi } from '../api.ts';
@@ -209,14 +210,6 @@ const SIEVE = [
   { label: 'Fresh', points: 4, max: 5, width: 80 },
 ] as const;
 
-function Mark() {
-  return (
-    <span className='land-mark' aria-hidden='true'>
-      <i /><i /><i /><i /><i />
-    </span>
-  );
-}
-
 function Tally({ value }: { value: number }) {
   const [shown, setShown] = useState(0);
   const shownRef = useRef(0);
@@ -355,7 +348,7 @@ export default function Landing({ lang, onLang }: LandingProps) {
       {menuOpen && <button type='button' tabIndex={-1} className='land-scrim' aria-label={tr('Close menu')} onClick={() => { setMenuOpen(false); requestAnimationFrame(() => burger.current?.focus()); }} />}
       <header className='land-header'>
         <a className='land-brand' href='#top' aria-label={tr('Sift home')}>
-          <Mark />
+          <BrandMark />
           <span className='land-wordmark'>Sift</span>
           <span className='land-brand-note'>{tr('self-hosted job index')}</span>
         </a>
@@ -696,7 +689,7 @@ export default function Landing({ lang, onLang }: LandingProps) {
 
       <footer className='land-footer'>
         <div className='land-footer-brand'>
-          <a className='land-brand' href='#top' aria-label={tr('Sift home')}><Mark /><span className='land-wordmark'>Sift</span></a>
+          <a className='land-brand' href='#top' aria-label={tr('Sift home')}><BrandMark /><span className='land-wordmark'>Sift</span></a>
           <p>{tr('A self-hosted job index, built to be read.')}</p>
         </div>
         <nav className='land-footer-links' aria-label={tr('Footer navigation')}>

@@ -71,13 +71,9 @@
   box-shadow: inset 0 1px 0 var(--land-glass-edge);
 }
 .land-brand { display: inline-flex; align-items: center; gap: 10px; min-width: max-content; }
-.land-mark { display: inline-flex; align-items: flex-end; gap: 2px; width: 22px; height: 20px; }
-.land-mark i { display: block; width: 2px; background: var(--brass); transition: height .3s var(--ease); }
-.land-mark i:nth-child(1), .land-mark i:nth-child(5) { height: 7px; }
-.land-mark i:nth-child(2), .land-mark i:nth-child(4) { height: 12px; }
-.land-mark i:nth-child(3) { height: 18px; }
-.land-brand:hover .land-mark i:nth-child(1), .land-brand:hover .land-mark i:nth-child(5) { height: 11px; }
-.land-brand:hover .land-mark i:nth-child(3) { height: 20px; }
+.brand-mark { --mark: color-mix(in srgb, var(--brass) 72%, #000); }
+html[data-theme='light'] .brand-mark { --mark: color-mix(in srgb, var(--brass) 48%, #fff); }
+.brand-mark { display: block; width: 31px; height: auto; flex: none; color: var(--text); }
 .land-wordmark { font-family: var(--land-serif); font-size: 24px; line-height: 1; letter-spacing: -.03em; }
 .land-brand-note {
   font-family: var(--land-mono); font-size: 10px; line-height: 1.3; letter-spacing: .02em;

@@ -7,6 +7,5 @@ web/dist/
 .superpowers/
 *.db-shm
 *.db-wal
-.claude/
 .agents/
 .env.local

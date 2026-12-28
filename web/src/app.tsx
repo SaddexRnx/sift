@@ -1,3 +1,4 @@
+import { BrandMark } from './components/BrandMark';
 import { LANGUAGES, getLocale, isLang, nfmt, setLocale, tr } from './i18n.ts';
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, Navigate } from 'react-router-dom';
@@ -268,7 +269,7 @@ function Splash({ error, onRetry }: {error?: string;onRetry?: () => void;}) {
     <main id="main" aria-busy={!error} style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
       <h1 className="sr-only">{error ? tr("Sift could not start") : tr("Loading Sift")}</h1>
       <div style={{ textAlign: 'center' }}>
-        <span className="ledger-mark" aria-hidden="true" style={{ margin: '0 auto 14px', width: 34, height: 34 }}><i /><i /><i /><i /><i /></span>
+        <BrandMark />
         {error ?
         <>
             <p className="dim small" role="alert">{tr("The server is not answering.")}</p>
@@ -296,7 +297,7 @@ function Rail({ stats, isAdmin }: {stats?: any;isAdmin: boolean;}) {
   return (
     <aside className="rail">
       <Link to="/today" className="brand">
-        <span className="ledger-mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+        <svg className="brand-mark" viewBox="5 18 90 64" aria-hidden="true"><circle cx="35" cy="50" r="28" fill="currentColor"/><circle cx="65" cy="50" r="28" fill="currentColor"/><path d="M50 26.4A28 28 0 0 1 50 73.6A28 28 0 0 1 50 26.4Z" fill="var(--brass)" /></svg>
         <div>
           <div className="brand-name">{tr("Sift")}</div>
           <div className="brand-sub">{tr("job index")}</div>
@@ -419,7 +420,7 @@ function Bar({ onSearch, user, onLogout, isAdmin, llm, lang, onLang }: {onSearch
   return (
     <header className="bar ledger-bar">
       <Link to="/feed" className="ledger-brand" aria-label={tr("Sift, open the feed")}>
-        <span className="ledger-mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+        <svg className="brand-mark" viewBox="5 18 90 64" aria-hidden="true"><circle cx="35" cy="50" r="28" fill="currentColor"/><circle cx="65" cy="50" r="28" fill="currentColor"/><path d="M50 26.4A28 28 0 0 1 50 73.6A28 28 0 0 1 50 26.4Z" fill="var(--brass)" /></svg>
         <span className="ledger-word">{tr("Sift")}</span>
         <span className="ledger-brand-note">{tr("job index")}</span>
       </Link>

@@ -1,19 +1,12 @@
+import { BrandMark } from './BrandMark';
 import { Link } from 'react-router-dom';
 import { tr } from '../i18n.ts';
-
-function Mark() {
-  return (
-    <span className='land-mark' aria-hidden='true'>
-      <i /><i /><i /><i /><i />
-    </span>
-  );
-}
 
 export default function PublicFooter() {
   return (
     <footer className='land-footer public-footer'>
       <div className='land-footer-brand'>
-        <Link className='land-brand' to='/' aria-label={tr('Sift home')}><Mark /><span className='land-wordmark'>Sift</span></Link>
+        <Link className='land-brand' to='/' aria-label={tr('Sift home')}><BrandMark /><span className='land-wordmark'>Sift</span></Link>
         <p>{tr('A self-hosted job index, built to be read.')}</p>
       </div>
       <nav className='land-footer-links' aria-label={tr('Footer navigation')}>

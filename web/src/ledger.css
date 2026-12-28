@@ -51,24 +51,15 @@
   flex: 0 0 auto;
   min-width: 0;
 }
-.ledger-mark {
-  width: 19px;
-  height: 25px;
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-}
-.ledger-mark i {
+.brand-mark { --mark: color-mix(in srgb, var(--brass) 72%, #000); }
+html[data-theme='light'] .brand-mark { --mark: color-mix(in srgb, var(--brass) 48%, #fff); }
+.brand-mark {
   display: block;
-  width: 2px;
-  background: var(--brass);
-  border-radius: 1px;
+  width: 31px;
+  height: auto;
+  flex: none;
+  color: var(--text);
 }
-.ledger-mark i:nth-child(1) { height: 12px; opacity: 0.55; }
-.ledger-mark i:nth-child(2) { height: 18px; opacity: 0.7; }
-.ledger-mark i:nth-child(3) { height: 24px; }
-.ledger-mark i:nth-child(4) { height: 17px; opacity: 0.7; }
-.ledger-mark i:nth-child(5) { height: 9px; opacity: 0.45; }
 .ledger-word {
   font-family: var(--serif);
   font-size: 27px;
